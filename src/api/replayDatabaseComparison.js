@@ -142,6 +142,10 @@ export function analyzeCustomSql(sql) {
   return request(`${PREFIX}/custom-sql/analyze`, json('POST', { sql }))
 }
 
+export function loadCustomSqlConfigurations(sql) {
+  return request(`${PREFIX}/custom-sql/configurations`, json('POST', { sql }))
+}
+
 export function createCustomSqlRegistration(body) {
   return request(`${PREFIX}/custom-sql`, json('POST', body))
 }

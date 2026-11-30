@@ -2,13 +2,12 @@
   <div class="custom-sql-backdrop">
     <section class="custom-sql-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-sql-title" data-testid="custom-sql-dialog">
       <header>
-        <div><h3 id="custom-sql-title">{{ additionalConfiguration ? '新增同表 SQL 配置' : isReregistering ? '重新登记自定义 SQL' : hasSavedRegistration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>两侧共用单表 SELECT，支持计算列和聚合。</p></div>
+        <div><h3 id="custom-sql-title">{{ isReregistering ? '重新登记自定义 SQL' : hasSavedRegistration && !createAdditionalConfiguration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>两侧共用单表 SELECT，支持计算列和聚合。</p></div>
         <button type="button" aria-label="关闭自定义 SQL" data-testid="close-custom-sql" :disabled="saving" @click="emit('close')">×</button>
       </header>
       <div class="custom-sql-body">
         <label>配置名称<input v-model="displayName" data-testid="custom-sql-name" maxlength="200" :disabled="saving" placeholder="默认配置" /></label>
-        <label v-if="!hasSavedRegistration && !createAdditionalConfiguration" class="additional-configuration"><input v-model="additionalConfiguration" type="checkbox" data-testid="custom-sql-additional" :disabled="saving" />新增同表配置（保留已有登记）</label>
-        <p v-if="hasSavedRegistration && !additionalConfiguration" class="help">固定标识：{{ initialRegistration.comparisonCode || initialRegistration.tableName }}</p>
+        <p v-if="selectedTarget" class="help">{{ isReregistering ? '重新登记固定标识' : '覆盖固定标识' }}：{{ targetCode }}</p>
         <label>SQL<textarea v-model="sql" data-testid="custom-sql-text" rows="10" spellcheck="false" :disabled="saving" placeholder="SELECT id, SUM(amount) AS total_amt FROM account GROUP BY id" /></label>
         <p class="help">使用无 schema 的基础表名，由 BASE 母库校验。外层 WHERE 可用 AND / OR / NOT 组合单层 EXISTS / NOT EXISTS；内层仅限 SELECT 1 或 SELECT *，查询同一 BASE schema 的单张基础表。暂不支持 IN 子查询、FROM 派生表、JOIN、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。计算列需提供唯一英文别名。LIMIT 请通过下方比对条数设置。</p>
         <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || analyzing || saving" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
@@ -19,6 +18,18 @@
           <dt>开发负责人</dt><dd>{{ analysis?.reviserName || initialRegistration?.reviserName || initialRegistration?.reviser || '-' }}</dd>
           <dt>科技负责人</dt><dd>{{ analysis?.groupOwnerName || initialRegistration?.groupOwnerName || initialRegistration?.groupOwner || '-' }}</dd>
         </dl>
+        <ReplayDatabaseComparisonSqlSaveTarget
+          v-if="analysis"
+          :items="configurations"
+          :model-value="saveTargetId"
+          :loading="configurationsLoading"
+          :error="configurationsError"
+          :disabled="saving"
+          :selection-disabled="!configurationsReady"
+          @update:model-value="selectSaveTarget"
+          @reload="reloadConfigurations"
+        />
+        <p v-if="selectionMessage" class="selection-message" role="status">{{ selectionMessage }}</p>
         <section v-if="analysis" class="result-columns">
           <h4>选择并排序结果字段</h4>
           <label>来源比对键
@@ -50,16 +61,18 @@
         </div>
         <p class="help">比对条数在聚合查询外层按结果键排序后截取。最大hash分区数为 1–256 的整数，默认 64。指定样本数为 0–10000，默认 100；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。<template v-if="useDefaultCreationParameters">无参数配置权限，新增使用默认样本数 {{ DEFAULT_SAMPLE_LIMIT }} 和读取分区数 {{ DEFAULT_PARTITION_NUM }}。</template><template v-else>样本数与读取分区数由有配置权限的人员修改。</template></p>
         <p v-if="validationMessage" class="validation-message" role="status">{{ validationMessage }}</p>
-        <div v-if="errorMessage" class="sql-error" data-testid="custom-sql-error" role="alert"><p>{{ errorMessage }}</p><ul v-if="saveError?.data?.errors?.length"><li v-for="(item, index) in saveError.data.errors" :key="index">{{ item.fieldName || item.path || '' }} {{ item.reason }}</li></ul><button v-if="canOpenExistingRegistration" type="button" data-testid="open-existing-custom-sql" :disabled="saving || loadingExisting" @click="emit('open-existing', saveError.data.existingId)">{{ loadingExisting ? '加载中…' : '进入原登记' }}</button></div>
+        <div v-if="errorMessage" class="sql-error" data-testid="custom-sql-error" role="alert"><p>{{ errorMessage }}</p><ul v-if="saveError?.data?.errors?.length"><li v-for="(item, index) in saveError.data.errors" :key="index">{{ item.fieldName || item.path || '' }} {{ item.reason }}</li></ul></div>
       </div>
-      <footer><button type="button" :disabled="saving" @click="emit('close')">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? '重新登记' : '保存' }}</button></footer>
+      <footer><button type="button" :disabled="saving" @click="emit('close')">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? `重新登记 ${targetCode}` : selectedTarget ? `覆盖 ${targetCode}` : '新增配置' }}</button></footer>
     </section>
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { analyzeCustomSql } from '../../api/replayDatabaseComparison.js'
+import { analyzeCustomSql, loadCustomSqlConfigurations, loadBaseColumns } from '../../api/replayDatabaseComparison.js'
+import ReplayDatabaseComparisonSqlSaveTarget from './ReplayDatabaseComparisonSqlSaveTarget.vue'
+import { createCustomSqlDraft, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
 import { validateScopeDraft } from './replayDatabaseComparisonScope.js'
 
 const DEFAULT_SAMPLE_LIMIT = 100
@@ -68,17 +81,31 @@ const DEFAULT_PARTITION_NUM = 1
 const props = defineProps({
   initialRegistration: { type: Object, default: null },
   analyzeSql: { type: Function, default: analyzeCustomSql },
+  loadConfigurations: { type: Function, default: loadCustomSqlConfigurations },
+  loadColumns: { type: Function, default: loadBaseColumns },
   canConfigurePartitions: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
-  loadingExisting: { type: Boolean, default: false },
   saveError: { type: Object, default: null },
   createAdditionalConfiguration: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'save', 'clear-error', 'open-existing'])
+const emit = defineEmits(['close', 'save', 'clear-error'])
 const initial = props.initialRegistration
-const additionalConfiguration = ref(props.createAdditionalConfiguration)
 const hasSavedRegistration = initial?.id != null
-const isReregistering = computed(() => hasSavedRegistration && initial.deleted && !additionalConfiguration.value)
+const saveTargetId = ref(hasSavedRegistration && !props.createAdditionalConfiguration ? String(initial.id) : 'new')
+const configurations = ref([])
+const configurationsLoading = ref(false)
+const configurationsError = ref('')
+const configurationsReady = ref(false)
+const requiresReselection = ref(false)
+let configurationsSequence = 0
+const selectedTarget = computed(() => configurations.value.find(item => String(item.id) === saveTargetId.value)
+  || (!configurationsReady.value && !requiresReselection.value && initial?.id != null && saveTargetId.value === String(initial.id) ? initial : null))
+const targetCode = computed(() => selectedTarget.value?.comparisonCode || selectedTarget.value?.tableName || '')
+const isReregistering = computed(() => Boolean(selectedTarget.value?.deleted))
+const selectionMessage = computed(() => !analysis.value ? '' : requiresReselection.value
+  ? '配置已变化，请刷新同表配置后重新选择新增或覆盖目标。'
+  : configurationsReady.value && saveTargetId.value !== 'new' && !selectedTarget.value
+    ? '原覆盖目标已不可用，请重新选择新增或其它同表配置。' : '')
 const displayName = ref(initial?.configurationName || initial?.displayName || '默认配置')
 const initialSql = initial?.customSql ?? initial?.customSqlDraft
 const lockedSource = initialSql?.sourceTableName || initial?.sourceTableName || initial?.tableName || ''
@@ -87,10 +114,11 @@ const compareLimit = ref(initial?.compareLimit ?? '')
 const sampleLimitMode = ref(initial?.sampleLimit === -1 ? 'ALL' : 'LIMITED')
 const sampleLimit = ref(initial?.sampleLimit === -1 ? DEFAULT_SAMPLE_LIMIT : initial?.sampleLimit ?? DEFAULT_SAMPLE_LIMIT)
 const partitionNum = ref(initial?.partitionNum ?? DEFAULT_PARTITION_NUM)
-const useDefaultCreationParameters = computed(() => !props.canConfigurePartitions && (!hasSavedRegistration || additionalConfiguration.value))
-const visibleSampleLimitMode = computed(() => useDefaultCreationParameters.value ? 'LIMITED' : sampleLimitMode.value)
-const visibleSampleLimit = computed(() => useDefaultCreationParameters.value ? DEFAULT_SAMPLE_LIMIT : sampleLimit.value)
-const visiblePartitionNum = computed(() => useDefaultCreationParameters.value ? DEFAULT_PARTITION_NUM : partitionNum.value)
+const useDefaultCreationParameters = computed(() => !props.canConfigurePartitions && !selectedTarget.value)
+const protectedSampleLimit = computed(() => selectedTarget.value?.sampleLimit ?? DEFAULT_SAMPLE_LIMIT)
+const visibleSampleLimitMode = computed(() => props.canConfigurePartitions ? sampleLimitMode.value : protectedSampleLimit.value === -1 ? 'ALL' : 'LIMITED')
+const visibleSampleLimit = computed(() => props.canConfigurePartitions ? sampleLimit.value : protectedSampleLimit.value === -1 ? DEFAULT_SAMPLE_LIMIT : protectedSampleLimit.value)
+const visiblePartitionNum = computed(() => props.canConfigurePartitions ? partitionNum.value : selectedTarget.value?.partitionNum ?? DEFAULT_PARTITION_NUM)
 const maxPartitionNum = ref(initial?.maxPartitionNum ?? 64)
 const analysis = ref(null)
 const registeredTableName = computed(() => analysis.value?.sourceTableName || lockedSource)
@@ -118,6 +146,12 @@ let analysisSequence = 0
 
 watch(sql, () => {
   analysisSequence++
+  configurationsSequence++
+  saveTargetId.value = requiresReselection.value ? '' : hasSavedRegistration && !props.createAdditionalConfiguration ? String(initial.id) : 'new'
+  configurations.value = []
+  configurationsReady.value = false
+  configurationsLoading.value = false
+  configurationsError.value = ''
   analyzing.value = false
   analysis.value = null
   analyzedInput.value = ''
@@ -145,10 +179,86 @@ const validationMessage = computed(() => {
   if (props.canConfigurePartitions && (!Number.isInteger(partitionNum.value) || partitionNum.value < 1 || partitionNum.value > 256)) return '读取分区数必须为 1 至 256 的整数'
   return ''
 })
-const canSave = computed(() => !props.saving && !props.loadingExisting && !analyzing.value && !validationMessage.value)
+const canSave = computed(() => !props.saving && !analyzing.value && !validationMessage.value
+  && configurationsReady.value && !configurationsLoading.value && !configurationsError.value
+  && !requiresReselection.value && (saveTargetId.value === 'new' || Boolean(selectedTarget.value)))
 const errorMessage = computed(() => analysisError.value || props.saveError?.message || '')
-const canOpenExistingRegistration = computed(() => props.saveError?.status === 409
-  && props.saveError?.code === 'DUPLICATE_REGISTRATION' && props.saveError?.data?.existingId != null)
+
+const selectSaveTarget = id => {
+  if (props.saving || !configurationsReady.value || configurationsLoading.value || configurationsError.value) return
+  if (id !== 'new' && !configurations.value.some(item => String(item.id) === id)) return
+  saveTargetId.value = id
+  requiresReselection.value = false
+  emit('clear-error')
+}
+const sourceOf = item => item.sourceTableName || item.customSql?.sourceTableName || item.tableName
+const schemaOf = item => String(item.schemaName || item.sourceSchemaName || item.sourceSchema || '').trim().toLowerCase()
+const reloadConfigurations = async () => {
+  if (!analysis.value || analyzedInput.value !== sql.value || props.saving) return
+  const request = ++configurationsSequence
+  const requestedSql = sql.value
+  const source = analysis.value.sourceTableName
+  const schema = schemaOf(analysis.value)
+  configurationsLoading.value = true
+  configurationsReady.value = false
+  configurationsError.value = ''
+  try {
+    const result = await props.loadConfigurations(requestedSql)
+    if (request !== configurationsSequence || requestedSql !== sql.value || !analysis.value) return
+    if (!Array.isArray(result)) throw new Error('同表配置响应格式不正确，请确认服务版本后重试')
+    const items = result.filter(item => item?.id != null && !item.deleted && sourceOf(item) === source
+      && (!schema || !schemaOf(item) || schemaOf(item) === schema))
+    if (initial?.deleted && !props.createAdditionalConfiguration && sourceOf(initial) === source
+      && (!schema || !schemaOf(initial) || schemaOf(initial) === schema)) {
+      if (items.some(item => String(item.id) === String(initial.id))) {
+        // Someone restored this record after it was opened. Keep only the active
+        // snapshot and require an explicit choice before changing that version.
+        saveTargetId.value = ''
+        requiresReselection.value = true
+      } else items.push(initial)
+    }
+    let baseColumns = []
+    let metadataError = ''
+    if (items.some(item => !item.customSql)) {
+      try {
+        baseColumns = await props.loadColumns(source)
+        if (!Array.isArray(baseColumns)) throw new Error('来源字段元数据响应格式不正确')
+      }
+      catch (error) { metadataError = error?.message || '来源字段元数据加载失败' }
+    }
+    if (request !== configurationsSequence || requestedSql !== sql.value || !analysis.value) return
+    configurations.value = items.map(item => {
+      let previewSql = ''
+      try {
+        if (!item.customSql && hasLegacyWhere(item) && metadataError) throw new Error(metadataError)
+        previewSql = (item.customSql || createCustomSqlDraft(item, baseColumns).customSqlDraft).sql
+        if (!item.customSql) {
+          if (metadataError) throw new Error(metadataError)
+          const availableNames = new Set(baseColumns.map(column => column.columnName))
+          const missingNames = (item.fields || []).map(field => field.columnName || field.name)
+            .filter(name => !availableNames.has(name))
+          if (missingNames.length) throw new Error(`来源表中不存在登记字段：${missingNames.join('、')}`)
+        }
+        return { ...item, previewSql }
+      } catch (error) { return { ...item, previewSql, previewError: error?.message || '无法生成 SQL 预览' } }
+    })
+    configurationsReady.value = true
+  } catch (error) {
+    if (request === configurationsSequence && requestedSql === sql.value) {
+      configurations.value = []
+      configurationsError.value = error?.message || '同表配置加载失败，请重试'
+    }
+  } finally {
+    if (request === configurationsSequence) configurationsLoading.value = false
+  }
+}
+watch(() => props.saveError, error => {
+  if (error?.status !== 409) return
+  requiresReselection.value = true
+  saveTargetId.value = ''
+  configurationsReady.value = false
+  configurations.value = []
+})
 
 const analyze = async () => {
   const requestedSql = sql.value
@@ -158,6 +268,10 @@ const analyze = async () => {
   selectedIndexName.value = ''
   analysisError.value = ''
   analysis.value = null
+  configurationsSequence++
+  configurationsReady.value = false
+  configurations.value = []
+  configurationsError.value = ''
   emit('clear-error')
   analyzing.value = true
   try {
@@ -195,6 +309,7 @@ const analyze = async () => {
         || (options.length === 1 ? options[0] : null)
     }
     if (preferredKey) selectIndex(preferredKey.indexName)
+    await reloadConfigurations()
   } catch (error) {
     if (request === analysisSequence) analysisError.value = error?.message || 'SQL 解析失败，请修正后重试'
   } finally {
@@ -223,9 +338,9 @@ const moveField = (index, offset) => {
 const save = () => {
   if (!canSave.value) return
   emit('save', {
-    ...(hasSavedRegistration && !additionalConfiguration.value ? { id: initial.id, version: initial.version } : {}),
+    ...(selectedTarget.value ? { id: selectedTarget.value.id, version: selectedTarget.value.version } : {}),
     displayName: displayName.value.trim() || '默认配置',
-    ...(additionalConfiguration.value ? { createAdditionalConfiguration: true } : {}),
+    ...(!selectedTarget.value ? { createAdditionalConfiguration: true } : {}),
     sourceTableName: lockedSource || analysis.value.sourceTableName,
     sql: analysis.value.sql || sql.value,
     fieldNames: [...selectedNames.value],
@@ -235,7 +350,7 @@ const save = () => {
     ...(props.canConfigurePartitions ? { sampleLimit: sampleLimitMode.value === 'ALL' ? -1 : sampleLimit.value, partitionNum: partitionNum.value } : {}),
   })
 }
-onBeforeUnmount(() => { analysisSequence++ })
+onBeforeUnmount(() => { analysisSequence++; configurationsSequence++ })
 </script>
 
 <style scoped>
@@ -247,7 +362,6 @@ h3, h4, p { margin: 0; }
 header p, .help, small { color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .custom-sql-body { display: grid; gap: 12px; padding: 18px; overflow: auto; }
 label { display: grid; gap: 6px; font-size: 13px; }
-.additional-configuration { display: flex; align-items: center; gap: 8px; }
 input, select, textarea, button { padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-primary); background: var(--bg-input); font: inherit; }
 textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 button { cursor: pointer; background: var(--bg-card); }
@@ -268,7 +382,7 @@ th { position: sticky; top: 0; background: var(--code-header-bg); }
 .output-order b { color: var(--text-muted); font-size: 12px; }
 .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 .limits input, .limits select { min-width: 0; }
-.validation-message { font-size: 12px; color: var(--text-muted); }
+.validation-message, .selection-message { font-size: 12px; color: var(--text-muted); }
 .sql-error { padding: 10px; border: 1px solid var(--c-error-code-text); color: var(--c-error-code-text); background: var(--bg-card); }
 @media (max-width: 700px) { .limits { grid-template-columns: 1fr; } }
 </style>

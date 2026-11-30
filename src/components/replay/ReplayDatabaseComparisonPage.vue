@@ -284,12 +284,10 @@
       :create-additional-configuration="customSqlCreatesAdditional"
       :can-configure-partitions="canConfigureSampleLimit"
       :saving="customSqlSaving"
-      :loading-existing="customSqlOpeningExisting"
       :save-error="customSqlSaveError"
       @clear-error="customSqlSaveError = null"
       @close="closeCustomSqlEditor"
       @save="saveCustomSqlRegistration"
-      @open-existing="openExistingCustomSqlRegistration"
     />
     <div v-if="detailRegistration" class="page-dialog-backdrop">
       <section class="page-dialog" data-testid="registration-detail-dialog">
@@ -445,7 +443,6 @@ const customSqlCreatesAdditional = ref(false)
 const customSqlEditingRegistration = ref(null)
 const customSqlSaveError = ref(null)
 const customSqlSaving = ref(false)
-const customSqlOpeningExisting = ref(false)
 let editorLoadSequence = 0
 const canConfigureSampleLimit = ref(false)
 const detailRegistration = ref(null)
@@ -649,6 +646,7 @@ const formatPerson = (name, username, employeeNumber) => {
 const mapRegistration = registration => ({
   id: registration.id,
   version: registration.version,
+  schemaName: registration.schemaName,
   deleted: Boolean(registration.deleted),
   sampleLimit: registration.sampleLimit ?? 100,
   maxPartitionNum: registration.maxPartitionNum ?? 64,
@@ -855,7 +853,6 @@ const showCustomSqlEditor = (registration = null, createAdditional = false) => {
   customSqlEditingRegistration.value = registration
   customSqlCreatesAdditional.value = createAdditional
   customSqlSaveError.value = null
-  customSqlOpeningExisting.value = false
   customSqlEditorOpen.value = true
 }
 const openCustomSqlEditor = () => {
@@ -875,41 +872,12 @@ const openLoadedCustomSqlRegistration = async (registration, createAdditional = 
     }
   }
 }
-const openExistingCustomSqlRegistration = async id => {
-  if (customSqlOpeningExisting.value || customSqlSaving.value) return
-  const request = invalidateEditorLoad()
-  const duplicateError = customSqlSaveError.value
-  customSqlOpeningExisting.value = true
-  try {
-    const registration = await loadRegistrationDetail(id)
-    if (request !== editorLoadSequence || !customSqlEditorOpen.value) return
-    if (registration.deleted && !registration.customSql && !registration.fields.length) {
-      closeCustomSqlEditor()
-      editorCreatesAdditional.value = false
-      editingRegistration.value = registration
-      editorSaveError.value = {
-        type: 'SAVE_FAILED', message: '原登记已删除，请先重新选择比对字段。需要修改过滤条件时可转自定义 SQL。',
-      }
-      editorOpen.value = true
-      return
-    }
-    const draft = await prepareSqlRegistration(registration)
-    if (request === editorLoadSequence) showCustomSqlEditor(draft)
-  } catch (error) {
-    if (request === editorLoadSequence) customSqlSaveError.value = {
-      ...duplicateError, message: error?.message || '登记详情加载失败，请重试',
-    }
-  } finally {
-    if (request === editorLoadSequence) customSqlOpeningExisting.value = false
-  }
-}
 const closeCustomSqlEditor = () => {
   if (customSqlSaving.value) return
   invalidateEditorLoad()
   customSqlEditorOpen.value = false
   customSqlEditingRegistration.value = null
   customSqlSaveError.value = null
-  customSqlOpeningExisting.value = false
 }
 const saveCustomSqlRegistration = async payload => {
   if (customSqlSaving.value) return

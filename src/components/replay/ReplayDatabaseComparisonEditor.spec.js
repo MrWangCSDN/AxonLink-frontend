@@ -1249,7 +1249,7 @@ describe('ReplayDatabaseComparisonEditor', () => {
     const whereCondition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [
       { columnName: 'amount', operator: 'GT', values: ['10'] },
     ] }] }
-    const registration = { ...keyRegistration, tableName: 'acct_1', comparisonCode: 'acct_1', sourceTableName: 'acct',
+    const registration = { ...keyRegistration, schemaName: 'Historical_Base', tableName: 'acct_1', comparisonCode: 'acct_1', sourceTableName: 'acct',
       fields: [{ name: 'id' }, { name: 'memo' }], comparisonKey: primary,
       configurationName: '旧名称', whereCondition, sampleLimit: 17, partitionNum: 4, maxPartitionNum: 64 }
     const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
@@ -1266,7 +1266,7 @@ describe('ReplayDatabaseComparisonEditor', () => {
     await wrapper.get('[data-testid="use-custom-sql-filter"]').trigger('click')
 
     const [draft, createAdditional, fullColumns] = wrapper.emitted('edit-custom-sql')[0]
-    expect(draft).toMatchObject({ id: 12, version: 3, tableName: 'acct_1', comparisonCode: 'acct_1', sourceTableName: 'acct',
+    expect(draft).toMatchObject({ id: 12, version: 3, schemaName: 'Historical_Base', tableName: 'acct_1', comparisonCode: 'acct_1', sourceTableName: 'acct',
       configurationName: '当前配置', whereCondition, comparisonKey: unique,
       fields: [{ name: 'memo', comment: '备注', dataType: 'VARCHAR(20)', ordinalPosition: 4, comparisonOrder: 1 },
         { name: 'tenant', comparisonOrder: 2 }, { name: 'code', comparisonOrder: 3 }],

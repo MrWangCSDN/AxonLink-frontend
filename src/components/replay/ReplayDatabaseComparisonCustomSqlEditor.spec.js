@@ -1,6 +1,8 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount as mountVue } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CustomSqlEditor from './ReplayDatabaseComparisonCustomSqlEditor.vue'
+import { copyText } from '../../utils/clipboard.js'
+vi.mock('../../utils/clipboard.js', () => ({ copyText: vi.fn() }))
 
 enableAutoUnmount(afterEach)
 const sql = 'select currency, sum(amount) as total_amt from acct group by currency'
@@ -14,6 +16,21 @@ const analysis = { sql, sourceTableName: 'acct', sourceTableComment: '账户表'
 const draftSql = 'SELECT currency, total_amt\nFROM acct'
 const filteredDraftSql = `${draftSql}\nWHERE currency = 'CNY'`
 const analyze = vi.fn()
+// Use the real editor/selector and replace only remote metadata dependencies.
+const mount = (component, options = {}) => {
+  const initial = options.props?.initialRegistration
+  return mountVue(component, { ...options, props: {
+    loadConfigurations: vi.fn(async () => initial?.id != null && !initial.deleted ? [{ ...initial, sourceTableName: initial.sourceTableName || initial.customSql?.sourceTableName || initial.customSqlDraft?.sourceTableName || initial.tableName }] : []),
+    loadColumns: vi.fn(async () => columns),
+    ...options.props,
+  } })
+}
+const existingConfigurations = [
+  { id: 21, version: 8, tableName: 'acct', sourceTableName: 'acct', comparisonCode: 'acct', configurationName: '全量账户', fields: columns, sampleLimit: 0, partitionNum: 12 },
+  { id: 22, version: 9, tableName: 'acct_1', sourceTableName: 'acct', comparisonCode: 'acct_1', configurationName: '有效账户', fields: columns, sampleLimit: -1, partitionNum: 16,
+    customSql: { sql: "SELECT currency, total_amt FROM acct WHERE enabled = '1'", sourceTableName: 'acct' } },
+]
+
 const parse = async wrapper => {
   await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql)
   await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
@@ -34,7 +51,7 @@ describe('custom SQL registration editor', () => {
     await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
-    expect(wrapper.emitted('save').at(-1)[0]).toEqual({ displayName: '当前草稿', sourceTableName: 'acct', sql,
+    expect(wrapper.emitted('save').at(-1)[0]).toEqual({ displayName: '当前草稿', createAdditionalConfiguration: true, sourceTableName: 'acct', sql,
       fieldNames: ['currency', 'total_amt'], resultKeyColumns: ['currency'], compareLimit: null, maxPartitionNum: 64 })
   })
 
@@ -293,13 +310,305 @@ describe('custom SQL registration editor', () => {
     expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
   })
 
-  it('lets a new SQL registration explicitly request an additional configuration', async () => {
-    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+  it('defaults to a new configuration after parsing and displays every same-table SQL', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations) } })
+    expect(wrapper.find('[data-testid="sql-save-options"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="custom-sql-additional"]').exists()).toBe(false)
     await parse(wrapper)
-    await wrapper.get('[data-testid="custom-sql-additional"]').setValue(true)
+    expect(wrapper.get('[data-testid="sql-save-target-new"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-testid="sql-configuration-21"]').text()).toContain('SELECT currency, total_amt')
+    expect(wrapper.get('[data-testid="sql-configuration-22"]').text()).toContain("WHERE enabled = '1'")
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
     expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ displayName: '默认配置', createAdditionalConfiguration: true })
+    expect(wrapper.emitted('save').at(-1)[0]).not.toHaveProperty('id')
   })
+
+  it('overwrites one selected target in place without replacing the SQL, ordered fields or name draft', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations), canConfigurePartitions: true } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="custom-sql-name"]').setValue('当前新草稿')
+    await wrapper.get('[data-testid="sql-move-up-total_amt"]').trigger('click')
+    await wrapper.get('[data-testid="custom-sql-sample"]').setValue('27')
+    await wrapper.get('[data-testid="sql-save-target-21"]').setValue()
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    expect(wrapper.get('[data-testid="sql-save-target-21"]').element.checked).toBe(false)
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+    expect(wrapper.get('[data-testid="custom-sql-name"]').element.value).toBe('当前新草稿')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').text()).toContain('acct_1')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 22, version: 9, sql,
+      displayName: '当前新草稿', fieldNames: ['total_amt', 'currency'], sampleLimit: 27 })
+    expect(wrapper.emitted('save').at(-1)[0]).not.toHaveProperty('createAdditionalConfiguration')
+  })
+
+  it('shows protected parameters from each overwrite target and actual creation defaults when adding', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations) } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="sql-save-target-21"]').setValue()
+    expect(wrapper.get('[data-testid="custom-sql-sample"]').element.value).toBe('0')
+    expect(wrapper.get('[data-testid="custom-sql-partition"]').element.value).toBe('12')
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    expect(wrapper.get('[data-testid="custom-sql-sample-mode"]').element.value).toBe('ALL')
+    expect(wrapper.get('[data-testid="custom-sql-partition"]').element.value).toBe('16')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).not.toHaveProperty('sampleLimit')
+    expect(wrapper.emitted('save').at(-1)[0]).not.toHaveProperty('partitionNum')
+    await wrapper.get('[data-testid="sql-save-target-new"]').setValue()
+    expect(wrapper.get('[data-testid="custom-sql-sample-mode"]').element.value).toBe('LIMITED')
+    expect(wrapper.get('[data-testid="custom-sql-sample"]').element.value).toBe('100')
+    expect(wrapper.get('[data-testid="custom-sql-partition"]').element.value).toBe('1')
+  })
+
+  it('uses the queried target version for explicit editing and blocks a missing active original target', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      initialRegistration: { ...existingConfigurations[1], version: 3 },
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations) } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-save-target-22"]').element.checked).toBe(true)
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 22, version: 9 })
+
+    const missing = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      initialRegistration: existingConfigurations[1], loadConfigurations: vi.fn().mockResolvedValue([]) } })
+    await parse(missing)
+    expect(missing.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(missing.text()).toContain('重新选择')
+    await missing.get('[data-testid="sql-save-target-new"]').setValue()
+    expect(missing.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('retains an explicit deleted original as a separate reregistration target', async () => {
+    const initial = { ...existingConfigurations[1], deleted: true, fields: [], version: 12 }
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-save-target-22"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-testid="sql-configuration-22"]').text()).toContain('重新登记')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 22, version: 12 })
+  })
+
+  it('rejects an explicitly deleted original from a different known schema', async () => {
+    const initial = { ...existingConfigurations[1], schemaName: 'old_base', deleted: true, version: 12 }
+    analyze.mockResolvedValue({ ...analysis, schemaName: 'current_base' })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    await parse(wrapper)
+    expect(wrapper.find('[data-testid="sql-configuration-22"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.text()).toContain('目标已不可用')
+    await wrapper.get('[data-testid="sql-save-target-new"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it.each([false, true])('requires a fresh explicit choice when another operator has restored the deleted original (after conflict: %s)', async afterConflict => {
+    const initial = { ...existingConfigurations[1], id: 11, version: 4, deleted: true, fields: [] }
+    const restored = { ...existingConfigurations[1], id: 11, version: 5, deleted: false }
+    const loadConfigurations = vi.fn().mockResolvedValue([restored])
+    if (afterConflict) loadConfigurations.mockResolvedValueOnce([])
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, loadConfigurations } })
+    await parse(wrapper)
+    if (afterConflict) {
+      await wrapper.setProps({ saveError: { status: 409, message: '配置版本已变化' } })
+      await wrapper.get('[data-testid="reload-sql-configurations"]').trigger('click')
+      await flushPromises()
+    }
+    expect(wrapper.findAll('[data-testid="sql-configuration-11"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="sql-save-target-11"]').element.checked).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.text()).toContain('已变化')
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+    await wrapper.get('[data-testid="sql-save-target-11"]').setValue()
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 11, version: 5, sql })
+  })
+
+  it('disables saving while candidates load and supports retry without losing the analyzed draft', async () => {
+    let finish
+    const loadConfigurations = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('配置查询失败')).mockResolvedValueOnce(existingConfigurations)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadConfigurations } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    finish(existingConfigurations)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+    await wrapper.get('[data-testid="reload-sql-configurations"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="sql-configurations-error"]').text()).toContain('配置查询失败')
+    await wrapper.get('[data-testid="reload-sql-configurations"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+  })
+
+  it('discards a candidate response arriving after the SQL draft changes', async () => {
+    let finish
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockImplementation(() => new Promise(resolve => { finish = resolve })) } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue('SELECT id FROM other_table')
+    finish(existingConfigurations)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sql-save-options"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+  })
+
+  it('keeps the draft after a 409 and requires a refreshed explicit save choice', async () => {
+    const loadConfigurations = vi.fn().mockResolvedValue(existingConfigurations)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadConfigurations } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    await wrapper.setProps({ saveError: { status: 409, message: '配置已变化' } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+    expect(wrapper.find('[data-testid="open-existing-custom-sql"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="reload-sql-configurations"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-save-target-22"]').element.checked).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('keeps a broken ordinary preview selectable while loading shared metadata only once', async () => {
+    const bad = { ...existingConfigurations[0], whereConditionConfigured: true, whereCondition: null }
+    const good = { ...existingConfigurations[0], id: 23, comparisonCode: 'acct_2', fields: [{ columnName: 'currency' }],
+      whereConditionConfigured: true, whereCondition: { connector: 'AND', groups: [{ connector: 'AND', conditions: [{ columnName: 'currency', operator: 'EQ', values: ['CNY'] }] }] } }
+    const loadColumns = vi.fn().mockResolvedValue(columns)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadColumns,
+      loadConfigurations: vi.fn().mockResolvedValue([bad, good]) } })
+    await parse(wrapper)
+    expect(loadColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    expect(wrapper.get('[data-testid="sql-configuration-21"]').text()).toContain('无法')
+    expect(wrapper.get('[data-testid="sql-configuration-23"]').text()).toContain("where currency = 'CNY'")
+    await wrapper.get('[data-testid="sql-save-target-21"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('copies the full SQL preview and expands long queries without mutating the SQL draft', async () => {
+    const longSql = `SELECT currency, total_amt FROM acct\n${Array.from({ length: 10 }, (_, i) => `-- row ${i}`).join('\n')}`
+    copyText.mockResolvedValue(true)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue([{ ...existingConfigurations[1], customSql: { sql: longSql, sourceTableName: 'acct' } }]) } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="expand-sql-22"]').trigger('click')
+    expect(wrapper.get('[data-testid="sql-preview-22"]').text()).toContain('-- row 9')
+    await wrapper.get('[data-testid="copy-sql-22"]').trigger('click')
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledWith(longSql)
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+  })
+  it('rejects malformed candidate responses and never treats them as an empty complete list', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue({ items: [] }) } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-configurations-error"]').text()).toContain('响应格式')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="sql-save-target-new"]').element.disabled).toBe(true)
+  })
+
+  it('excludes deleted, other physical tables and other schemas without guessing from fixed codes', async () => {
+    analyze.mockResolvedValue({ ...analysis, schemaName: 'base_schema' })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadConfigurations: vi.fn().mockResolvedValue([
+      { ...existingConfigurations[0], schemaName: 'base_schema' },
+      { ...existingConfigurations[1], schemaName: 'base_schema' },
+      { ...existingConfigurations[1], id: 23, schemaName: 'other_schema' },
+      { ...existingConfigurations[1], id: 24, sourceTableName: 'acct_1', schemaName: 'base_schema' },
+      { ...existingConfigurations[1], id: 25, deleted: true },
+    ]) } })
+    await parse(wrapper)
+    expect(wrapper.find('[data-testid="sql-configuration-21"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sql-configuration-22"]').exists()).toBe(true)
+    for (const id of [23, 24, 25]) expect(wrapper.find(`[data-testid="sql-configuration-${id}"]`).exists()).toBe(false)
+  })
+
+  it('matches schema names using the backend normalized case while retaining the original edit target', async () => {
+    analyze.mockResolvedValue({ ...analysis, schemaName: ' CCBS_BASE ' })
+    const initial = { ...existingConfigurations[1], schemaName: 'ccbs_base' }
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue([
+        initial,
+        { ...existingConfigurations[0], schemaName: 'ccbs_base' },
+        { ...existingConfigurations[1], id: 23, schemaName: 'another_base' },
+      ]) } })
+    await parse(wrapper)
+    expect(wrapper.find('[data-testid="sql-configuration-21"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="sql-save-target-22"]').element.checked).toBe(true)
+    expect(wrapper.find('[data-testid="sql-configuration-23"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 22, version: 9 })
+  })
+
+  it('requires the conflict list refresh before a new or overwrite choice can be made', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations) } })
+    await parse(wrapper)
+    await wrapper.setProps({ saveError: { status: 409, message: '目标已变化' } })
+    expect(wrapper.get('[data-testid="sql-save-target-new"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="reload-sql-configurations"]').element.disabled).toBe(false)
+    await wrapper.get('[data-testid="reload-sql-configurations"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-save-target-new"]').element.checked).toBe(false)
+    await wrapper.get('[data-testid="sql-save-target-new"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('returns a new-entry draft to default add mode after SQL changes instead of reusing a former manual overwrite', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations) } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(`${sql} `)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-save-target-new"]').element.checked).toBe(true)
+  })
+
+  it('validates all ordinary projections once and preserves invalid historical SQL beside its missing-field warning', async () => {
+    const bad = { ...existingConfigurations[0], fields: [{ columnName: 'currency' }, { columnName: 'removed_amount' }] }
+    const good = { ...existingConfigurations[0], id: 23, comparisonCode: 'acct_2' }
+    const loadColumns = vi.fn().mockResolvedValue(columns)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadColumns,
+      loadConfigurations: vi.fn().mockResolvedValue([bad, good, existingConfigurations[1]]) } })
+    await parse(wrapper)
+    expect(loadColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    expect(wrapper.get('[data-testid="sql-configuration-21"]').text()).toContain('来源表中不存在')
+    expect(wrapper.get('[data-testid="sql-preview-21"]').text()).toContain('SELECT currency, removed_amount')
+    expect(wrapper.get('[data-testid="sql-preview-23"]').text()).toContain('SELECT currency, total_amt')
+    expect(wrapper.get('[data-testid="sql-preview-22"]').text()).toContain('WHERE enabled')
+    await wrapper.get('[data-testid="sql-save-target-21"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('reports unavailable metadata for unfiltered TABLE previews while retaining their historical SQL and repair target', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadColumns: vi.fn().mockRejectedValue(new Error('母库字段暂不可用')),
+      loadConfigurations: vi.fn().mockResolvedValue(existingConfigurations) } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-configuration-21"]').text()).toContain('母库字段暂不可用')
+    expect(wrapper.get('[data-testid="sql-preview-21"]').text()).toContain('SELECT currency, total_amt')
+    expect(wrapper.get('[data-testid="sql-preview-22"]').text()).toContain('WHERE enabled')
+    await wrapper.get('[data-testid="sql-save-target-21"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('keeps SQL targets available when shared ordinary preview metadata cannot be loaded', async () => {
+    const ordinary = { ...existingConfigurations[0], whereConditionConfigured: true }
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue([ordinary, existingConfigurations[1]]),
+      loadColumns: vi.fn().mockRejectedValue(new Error('字段元数据暂不可用')) } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-configuration-21"]').text()).toContain('字段元数据暂不可用')
+    expect(wrapper.get('[data-testid="sql-configuration-22"]').text()).toContain('WHERE enabled')
+    await wrapper.get('[data-testid="sql-save-target-21"]').setValue()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
   beforeEach(() => { analyze.mockReset(); analyze.mockResolvedValue(analysis) })
 
   it('analyzes SQL, shows read-only source metadata and saves ordered fields with selected result keys', async () => {
@@ -315,7 +624,7 @@ describe('custom SQL registration editor', () => {
     expect(wrapper.get('[data-testid="sql-select-currency"]').element.disabled).toBe(true)
     await wrapper.get('[data-testid="sql-move-up-total_amt"]').trigger('click')
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
-    expect(wrapper.emitted('save')[0][0]).toEqual({ displayName: '默认配置', sourceTableName: 'acct', sql, fieldNames: ['total_amt', 'currency'], resultKeyColumns: ['currency'], compareLimit: null, maxPartitionNum: 64 })
+    expect(wrapper.emitted('save')[0][0]).toEqual({ displayName: '默认配置', createAdditionalConfiguration: true, sourceTableName: 'acct', sql, fieldNames: ['total_amt', 'currency'], resultKeyColumns: ['currency'], compareLimit: null, maxPartitionNum: 64 })
   })
 
   it('invalidates parsed fields when SQL changes and ignores stale analysis responses', async () => {

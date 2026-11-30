@@ -100,6 +100,16 @@ describe('replayDatabaseComparison api', () => {
     ])
   })
 
+  it('loads every configuration for the analyzed SQL source through the dedicated route', async () => {
+    const sql = "select id from acct where status = 'A'"
+    expect(comparisonApi.loadCustomSqlConfigurations).toBeTypeOf('function')
+    await comparisonApi.loadCustomSqlConfigurations(sql)
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      '/ai/parallel-replay/database-comparison-fields/custom-sql/configurations',
+      { method: 'POST', body: JSON.stringify({ sql }) },
+    )
+  })
+
   it('uses the employee-only technology owner search without changing collaborator lookup', async () => {
     await searchTechnologyOwners('100101', 100);
     expect(request).toHaveBeenCalledWith('/ai/parallel-replay/database-comparison-fields/technology-owners?keyword=100101&limit=50')

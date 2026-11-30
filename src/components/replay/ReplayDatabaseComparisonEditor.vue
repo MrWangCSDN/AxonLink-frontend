@@ -659,6 +659,7 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
     }
     const selectedIdentity = {
       ...table,
+      schemaName: registration?.schemaName || table.schemaName,
       tableName: registration?.sourceTableName || registration?.tableName || table.tableName,
       tableComment: registration?.tableComment ?? table.tableComment,
       comparisonCode: registration?.comparisonCode || registration?.tableName || table.comparisonCode || table.tableName,
@@ -833,13 +834,14 @@ const selectGroupOwner = user => {
 
 const convertToCustomSql = () => {
   if (!canConvertToCustomSql.value) return
-  const { tableName, tableComment, comparisonCode, registrationId, registrationVersion } = selectedTable.value
+  const { schemaName, tableName, tableComment, comparisonCode, registrationId, registrationVersion } = selectedTable.value
   const retainsIdentity = isEditing.value || isReregister.value
   const code = retainsIdentity ? comparisonCode || tableName : tableName
   emit('edit-custom-sql', {
     id: retainsIdentity ? registrationId : null,
     version: retainsIdentity ? registrationVersion : null,
     deleted: isReregister.value,
+    schemaName,
     tableName: code,
     comparisonCode: code,
     sourceTableName: tableName,
@@ -959,7 +961,7 @@ const resetSelectedTable = () => {
 
 if (props.initialRegistration) {
   selectTable({
-    schemaName: 'CCBS_BASE',
+    schemaName: props.initialRegistration.schemaName,
     tableName: props.initialRegistration.sourceTableName || props.initialRegistration.tableName,
     comparisonCode: props.initialRegistration.comparisonCode || props.initialRegistration.tableName,
     tableComment: props.initialRegistration.tableComment,

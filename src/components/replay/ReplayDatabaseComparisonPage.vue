@@ -9,7 +9,7 @@
       </div>
       <div class="toolbar-actions">
         <button type="button" class="outlined" data-testid="open-custom-sql" @click="openCustomSqlEditor">自定义 SQL</button>
-        <button type="button" class="outlined" data-testid="open-version-history" @click="historyOpen = true">版本历史</button>
+        <button type="button" class="outlined" data-testid="open-version-history" @click="openVersionHistory">版本历史</button>
         <button type="button" class="outlined" data-testid="generate-version" :disabled="generating" @click="openGeneration">生成版本</button>
         <button type="button" class="outlined" data-testid="global-audit-query" @click="openGlobalAudit">审计日志查询</button>
         <button type="button" data-testid="reset-filters" @click="resetFilters">重置筛选条件</button>
@@ -274,6 +274,7 @@
       @close="closeEditor"
       @save="saveRegistration"
       @delete="deleteRegistration"
+      @change-table="invalidateEditorLoad"
       @edit-custom-sql="openLoadedCustomSqlRegistration"
     />
     <ReplayDatabaseComparisonCustomSqlEditor
@@ -292,7 +293,7 @@
     />
     <div v-if="detailRegistration" class="page-dialog-backdrop">
       <section class="page-dialog" data-testid="registration-detail-dialog">
-        <header><h3>登记详情</h3><button type="button" data-testid="close-registration-detail" aria-label="关闭登记详情" @click="detailRegistration = null">×</button></header>
+        <header><h3>登记详情</h3><button type="button" data-testid="close-registration-detail" aria-label="关闭登记详情" @click="closeRegistrationDetail">×</button></header>
         <p v-if="isTableMissing(detailRegistration)" class="detail-table-warning" data-testid="detail-table-missing-warning">母库中已找不到该表，当前展示的是历史登记快照。请确认后删除当前配置。</p>
         <p v-else-if="isMetadataUnavailable(detailRegistration)" class="detail-metadata-unavailable">母库校验暂不可用，当前展示历史登记内容。</p>
         <p v-else-if="isCustomSqlInvalid(detailRegistration)" class="detail-table-warning">自定义 SQL 无效，当前展示已保存的登记内容，请编辑并重新校验 SQL、结果字段和结果比对键。</p>
@@ -372,6 +373,7 @@ import ReplayDatabaseComparisonVersionHistory from './ReplayDatabaseComparisonVe
 import { exportInitialImportErrors } from './initialImportErrorWorkbook.js'
 import { buildScopePreview } from './replayDatabaseComparisonScope.js'
 import { formatSampleLimit } from './replayDatabaseComparisonSampleLimit.js'
+import { createCustomSqlDraft, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
 import {
   createRegistration,
   createCustomSqlRegistration,
@@ -632,6 +634,7 @@ const copyCellValue = async (value, key) => {
 const mapField = field => ({
   name: field.columnName || field.name,
   comment: field.columnComment || field.comment || '',
+  comparisonOrder: field.comparisonOrder,
   primaryKey: Boolean(field.primaryKey),
   existsInBase: field.existsInBase,
   missingInBase: field.existsInBase === false || Boolean(field.missingInBase),
@@ -668,7 +671,7 @@ const mapRegistration = registration => ({
   date: registration.registeredDate || registration.date || '',
   metadataValidation: registration.metadataValidation || null,
   whereCondition: registration.whereCondition || null,
-  whereConditionConfigured: registration.whereConditionConfigured ?? Boolean(registration.whereCondition),
+  whereConditionConfigured: registration.whereConditionConfigured ?? hasLegacyWhere(registration),
   whereSql: registration.whereSql || null,
   compareLimit: registration.compareLimit ?? null,
   primaryKeyNames: registration.primaryKeyNames || [],
@@ -677,15 +680,25 @@ const mapRegistration = registration => ({
 const loadRegistrationDetail = async id => mapRegistration(await loadRegistration(id))
 const hydrateRegistration = row => loadRegistrationDetail(row.id)
 const openRegistrationDetail = async row => {
+  const request = invalidateEditorLoad()
   pageError.value = ''
-  try { detailRegistration.value = await hydrateRegistration(row) }
-  catch (error) { pageError.value = error?.message || '登记详情加载失败，请重试' }
+  try {
+    const registration = await hydrateRegistration(row)
+    if (request === editorLoadSequence) detailRegistration.value = registration
+  } catch (error) {
+    if (request === editorLoadSequence) pageError.value = error?.message || '登记详情加载失败，请重试'
+  }
+}
+const closeRegistrationDetail = () => {
+  invalidateEditorLoad()
+  detailRegistration.value = null
 }
 const requestDetailTableDeletion = () => {
-  deleteTarget.value = detailRegistration.value
+  requestDeleteRegistration(detailRegistration.value)
   detailRegistration.value = null
 }
 const openRegistrationAudit = async row => {
+  invalidateEditorLoad()
   auditTableName.value = row.tableName
   auditQuery.value = { tableKeyword: row.tableName, operatorKeyword: '', operations: [], operatedFrom: '', operatedTo: '' }
   auditDialogOpen.value = true
@@ -698,6 +711,7 @@ const openRegistrationAudit = async row => {
   } catch (error) { auditError.value = error?.message || '审计日志加载失败，请重试' }
 }
 const openGlobalAudit = async () => {
+  invalidateEditorLoad()
   auditTableName.value = ''
   auditQuery.value = { tableKeyword: '', operatorKeyword: '', operations: [], operatedFrom: '', operatedTo: '' }
   auditPage.value = 0
@@ -745,6 +759,7 @@ const closeAuditDialog = () => {
   auditGroups.value = []
 }
 const requestDeleteRegistration = row => {
+  invalidateEditorLoad()
   pageError.value = ''
   deleteTarget.value = row
 }
@@ -759,8 +774,16 @@ const confirmListDelete = async () => {
   await loadPage()
 }
 
+const invalidateEditorLoad = () => {
+  copyingConfigurationCode.value = ''
+  return ++editorLoadSequence
+}
+const openVersionHistory = () => {
+  invalidateEditorLoad()
+  historyOpen.value = true
+}
 const openAddEditor = () => {
-  editorLoadSequence++
+  invalidateEditorLoad()
   editorSaveError.value = null
   editingRegistration.value = null
   editorCreatesAdditional.value = false
@@ -768,17 +791,15 @@ const openAddEditor = () => {
 }
 
 const openEditEditor = async (row, useCustomSqlEditor = false) => {
-  const request = ++editorLoadSequence
+  const request = invalidateEditorLoad()
   editorSaveError.value = null
   pageError.value = ''
   try {
     const registration = await hydrateRegistration(row)
     if (request !== editorLoadSequence) return
     if (registration.customSql || useCustomSqlEditor) {
-      customSqlCreatesAdditional.value = false
-      customSqlEditingRegistration.value = registration
-      customSqlSaveError.value = null
-      customSqlEditorOpen.value = true
+      const draft = await prepareSqlRegistration(registration)
+      if (request === editorLoadSequence) showCustomSqlEditor(draft)
     } else {
       editorCreatesAdditional.value = false
       editingRegistration.value = registration
@@ -790,17 +811,15 @@ const openEditEditor = async (row, useCustomSqlEditor = false) => {
 }
 
 const copyConfiguration = async row => {
-  const request = ++editorLoadSequence
+  const request = invalidateEditorLoad()
   copyingConfigurationCode.value = row.tableName
   pageError.value = ''
   try {
     const registration = await hydrateRegistration(row)
     if (request !== editorLoadSequence) return
-    if (registration.customSql) {
-      customSqlCreatesAdditional.value = true
-      customSqlEditingRegistration.value = registration
-      customSqlSaveError.value = null
-      customSqlEditorOpen.value = true
+    if (registration.customSql || hasLegacyWhere(registration)) {
+      const draft = await prepareSqlRegistration(registration)
+      if (request === editorLoadSequence) showCustomSqlEditor(draft, true)
     } else {
       editorCreatesAdditional.value = true
       editingRegistration.value = registration
@@ -810,45 +829,72 @@ const copyConfiguration = async row => {
   } catch (error) {
     if (request === editorLoadSequence) pageError.value = error?.message || '配置加载失败，请重试'
   } finally {
-    if (copyingConfigurationCode.value === row.tableName) copyingConfigurationCode.value = ''
+    if (request === editorLoadSequence) copyingConfigurationCode.value = ''
   }
 }
 
-const closeEditor = () => {
-  if (editorSaving.value) return
-  editorLoadSequence++
+const dismissEditor = () => {
   editorOpen.value = false
   editingRegistration.value = null
   editorSaveError.value = null
 }
-
-const openCustomSqlEditor = () => {
-  editorLoadSequence++
-  customSqlEditingRegistration.value = null
-  customSqlCreatesAdditional.value = false
-  customSqlSaveError.value = null
-  customSqlOpeningExisting.value = false
-  customSqlEditorOpen.value = true
+const closeEditor = () => {
+  if (editorSaving.value) return
+  invalidateEditorLoad()
+  dismissEditor()
 }
-const openLoadedCustomSqlRegistration = (registration, createAdditional = false) => {
-  closeEditor()
+const prepareSqlRegistration = async (registration, columns = []) => {
+  if (registration.customSql || !hasLegacyWhere(registration) || columns.length) {
+    return createCustomSqlDraft(registration, columns)
+  }
+  const baseColumns = await loadBaseColumns(displayTableName(registration))
+  return createCustomSqlDraft(registration, baseColumns)
+}
+const showCustomSqlEditor = (registration = null, createAdditional = false) => {
+  dismissEditor()
   customSqlEditingRegistration.value = registration
   customSqlCreatesAdditional.value = createAdditional
   customSqlSaveError.value = null
   customSqlOpeningExisting.value = false
   customSqlEditorOpen.value = true
 }
+const openCustomSqlEditor = () => {
+  invalidateEditorLoad()
+  showCustomSqlEditor()
+}
+const openLoadedCustomSqlRegistration = async (registration, createAdditional = false, columns = []) => {
+  if (!editorOpen.value || editorSaving.value) return
+  const request = invalidateEditorLoad()
+  editorSaveError.value = null
+  try {
+    const draft = await prepareSqlRegistration(registration, columns)
+    if (request === editorLoadSequence && !editorSaving.value) showCustomSqlEditor(draft, createAdditional)
+  } catch (error) {
+    if (request === editorLoadSequence) editorSaveError.value = {
+      type: 'SAVE_FAILED', message: error?.message || '转为自定义 SQL 失败，请重试',
+    }
+  }
+}
 const openExistingCustomSqlRegistration = async id => {
   if (customSqlOpeningExisting.value || customSqlSaving.value) return
-  const request = ++editorLoadSequence
+  const request = invalidateEditorLoad()
   const duplicateError = customSqlSaveError.value
   customSqlOpeningExisting.value = true
   try {
     const registration = await loadRegistrationDetail(id)
     if (request !== editorLoadSequence || !customSqlEditorOpen.value) return
-    customSqlEditingRegistration.value = registration
-    customSqlCreatesAdditional.value = false
-    customSqlSaveError.value = null
+    if (registration.deleted && !registration.customSql && !registration.fields.length) {
+      closeCustomSqlEditor()
+      editorCreatesAdditional.value = false
+      editingRegistration.value = registration
+      editorSaveError.value = {
+        type: 'SAVE_FAILED', message: '原登记已删除，请先重新选择比对字段。需要修改过滤条件时可转自定义 SQL。',
+      }
+      editorOpen.value = true
+      return
+    }
+    const draft = await prepareSqlRegistration(registration)
+    if (request === editorLoadSequence) showCustomSqlEditor(draft)
   } catch (error) {
     if (request === editorLoadSequence) customSqlSaveError.value = {
       ...duplicateError, message: error?.message || '登记详情加载失败，请重试',
@@ -859,7 +905,7 @@ const openExistingCustomSqlRegistration = async id => {
 }
 const closeCustomSqlEditor = () => {
   if (customSqlSaving.value) return
-  editorLoadSequence++
+  invalidateEditorLoad()
   customSqlEditorOpen.value = false
   customSqlEditingRegistration.value = null
   customSqlSaveError.value = null
@@ -869,8 +915,19 @@ const saveCustomSqlRegistration = async payload => {
   if (customSqlSaving.value) return
   customSqlSaving.value = true
   customSqlSaveError.value = null
-  const { id, partitionNum, sampleLimit, ...body } = payload
-  if (canConfigureSampleLimit.value) Object.assign(body, { partitionNum, sampleLimit })
+  const { id, version, partitionNum, sampleLimit } = payload
+  const body = {
+    displayName: payload.displayName,
+    sourceTableName: payload.sourceTableName,
+    sql: payload.sql,
+    fieldNames: payload.fieldNames,
+    resultKeyColumns: payload.resultKeyColumns,
+    compareLimit: payload.compareLimit,
+    maxPartitionNum: payload.maxPartitionNum,
+    ...(id != null && version !== undefined ? { version } : {}),
+    ...(payload.createAdditionalConfiguration === true ? { createAdditionalConfiguration: true } : {}),
+    ...(canConfigureSampleLimit.value ? { partitionNum, sampleLimit } : {}),
+  }
   try {
     if (id != null) await updateCustomSqlRegistration(id, body)
     else await createCustomSqlRegistration(body)
@@ -1089,6 +1146,7 @@ const loadPage = async () => {
   } catch (error) { pageError.value = error?.message || '登记清单加载失败，请重试' }
 }
 const openInitialImport = () => {
+  invalidateEditorLoad()
   initialImportOpen.value = true
   initialImportFile.value = null
   initialImportToken.value = ''
@@ -1182,6 +1240,7 @@ const startFilterResize = event => {
 }
 
 const openGeneration = () => {
+  invalidateEditorLoad()
   generationOpen.value = true
   generationToken.value = ''
   generationError.value = ''
@@ -1228,7 +1287,10 @@ const submitGeneration = async () => {
   }
 }
 
-onBeforeUnmount(stopFilterResize)
+onBeforeUnmount(() => {
+  editorLoadSequence++
+  stopFilterResize()
+})
 onMounted(async () => {
   const latestVersionPromise = loadLatestVersion()
     .then(version => { latestVersion.value = version })

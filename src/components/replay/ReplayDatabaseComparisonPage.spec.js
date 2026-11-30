@@ -96,6 +96,211 @@ describe('ReplayDatabaseComparisonPage', () => {
   const registrationRow = { id: 3, tableName: 'acct', tableComment: '账户表', version: 7,
     domainName: '存款组', partitionNum: 16, sampleLimit: 0, maxPartitionNum: 100, fieldPreview: ['id(编号)'], fieldCount: 1 }
 
+  const filteredRegistration = {
+    ...registrationRow, tableName: 'acct_1', sourceTableName: 'acct', comparisonCode: 'acct_1', configurationName: '旧过滤配置',
+    fields: [{ columnName: 'id', primaryKey: true, comparisonOrder: 2 }, { columnName: 'amount', comparisonOrder: 1 }],
+    comparisonKey: { indexType: 'UNIQUE_INDEX', indexName: 'acct_uq', columnNames: ['amount'] },
+    whereCondition: { connector: 'AND', groups: [{ connector: 'AND', conditions: [
+      { columnName: 'region_id', operator: 'GE', values: ['12'] },
+    ] }] },
+    whereSql: null, compareLimit: 1000,
+  }
+  const filterBaseColumns = [...filteredRegistration.fields, { columnName: 'region_id', dataType: 'BIGINT' }]
+  const filteredDraftSql = 'SELECT amount, id\nFROM acct\nwhere region_id >= 12'
+
+  it.each([[false, true], [true, true], [true, false], [false, false]])('carries a historical filter into SQL (copy=%s, canConfigure=%s)', async (copy, allowed) => {
+    useRealMode([filteredRegistration])
+    comparisonApi.loadOptions.mockResolvedValue({ canConfigurePartitions: allowed })
+    comparisonApi.loadRegistration.mockResolvedValue(filteredRegistration)
+    comparisonApi.loadBaseColumns.mockResolvedValue(filterBaseColumns)
+    comparisonApi.analyzeCustomSql.mockResolvedValue({ sql: filteredDraftSql, sourceTableName: 'acct',
+      resultColumns: filteredRegistration.fields, keyOptions: [pkOption(), filteredRegistration.comparisonKey] })
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get(`[data-testid="${copy ? 'copy-configuration' : 'configure-custom-sql'}-acct_1"]`).trigger('click')
+    await flushPromises()
+
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    const sqlEditor = wrapper.getComponent(CustomSqlEditor)
+    expect(sqlEditor.get('h3').text()).toBe(copy ? '新增同表 SQL 配置' : '编辑自定义 SQL')
+    expect(sqlEditor.get('[data-testid="custom-sql-text"]').element.value).toBe(filteredDraftSql)
+    const sample = sqlEditor.get('[data-testid="custom-sql-sample"]')
+    const partition = sqlEditor.get('[data-testid="custom-sql-partition"]')
+    expect(sample.element.value).toBe(copy && !allowed ? '100' : '0')
+    expect(partition.element.value).toBe(copy && !allowed ? '1' : '16')
+    expect(sample.element.disabled).toBe(!allowed)
+    expect(partition.element.disabled).toBe(!allowed)
+    expect(sqlEditor.get('[data-testid="custom-sql-max-partition"]').element.value).toBe('100')
+    if (copy && !allowed) expect(sqlEditor.text()).toContain('新增使用默认样本数 100 和读取分区数 1')
+    expect(sqlEditor.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(comparisonApi.createRegistration).not.toHaveBeenCalled()
+    expect(comparisonApi.updateRegistration).not.toHaveBeenCalled()
+    expect(comparisonApi.updateCustomSqlRegistration).not.toHaveBeenCalled()
+    await sqlEditor.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(sqlEditor.get('[data-testid="sql-source-index"]').element.value).toBe('acct_uq')
+    await sqlEditor.get('[data-testid="save-custom-sql"]').trigger('click')
+    await flushPromises()
+    const body = { displayName: '旧过滤配置', sourceTableName: 'acct', sql: filteredDraftSql,
+      fieldNames: ['amount', 'id'], resultKeyColumns: ['amount'], compareLimit: 1000,
+      maxPartitionNum: 100, ...(allowed ? { sampleLimit: 0, partitionNum: 16 } : {}) }
+    if (copy) {
+      expect(comparisonApi.createCustomSqlRegistration).toHaveBeenCalledExactlyOnceWith({ ...body, createAdditionalConfiguration: true })
+      expect(comparisonApi.updateCustomSqlRegistration).not.toHaveBeenCalled()
+    } else {
+      expect(comparisonApi.updateCustomSqlRegistration).toHaveBeenCalledExactlyOnceWith(3, { ...body, version: 7 })
+      expect(comparisonApi.createCustomSqlRegistration).not.toHaveBeenCalled()
+    }
+  })
+
+  it('keeps the current ordinary form after metadata failure and reuses loaded columns on retry', async () => {
+    useRealMode()
+    comparisonApi.loadBaseColumns.mockRejectedValueOnce(new Error('母库连接暂不可用'))
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="add-registration"]').trigger('click')
+    const ordinary = wrapper.getComponent(ReplayDatabaseComparisonEditor)
+    const registration = { ...filteredRegistration, configurationName: '当前草稿名称' }
+
+    ordinary.vm.$emit('edit-custom-sql', registration, false)
+    await flushPromises()
+    expect(ordinary.get('[data-testid="registration-save-error"]').text()).toContain('母库连接暂不可用')
+    expect(wrapper.findComponent(CustomSqlEditor).exists()).toBe(false)
+
+    ordinary.vm.$emit('edit-custom-sql', registration, false, filterBaseColumns)
+    await flushPromises()
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(ReplayDatabaseComparisonEditor).exists()).toBe(false)
+    const sqlEditor = wrapper.getComponent(CustomSqlEditor)
+    expect(sqlEditor.get('[data-testid="custom-sql-name"]').element.value).toBe('当前草稿名称')
+    expect(sqlEditor.get('[data-testid="custom-sql-text"]').element.value).toBe(filteredDraftSql)
+    await sqlEditor.get('[data-testid="close-custom-sql"]').trigger('click')
+    expect(comparisonApi.createCustomSqlRegistration).not.toHaveBeenCalled()
+    expect(comparisonApi.updateCustomSqlRegistration).not.toHaveBeenCalled()
+  })
+
+  it('uses current ordinary edits when opening SQL and keeps an existing WHERE field outside the projection', async () => {
+    useRealMode([filteredRegistration])
+    comparisonApi.loadOptions.mockResolvedValue({ canConfigurePartitions: true })
+    comparisonApi.loadRegistration.mockResolvedValue({ ...filteredRegistration, comparisonKey: pkOption() })
+    comparisonApi.loadBaseColumns.mockResolvedValue(filterBaseColumns)
+    comparisonApi.loadBaseKeys.mockResolvedValue([pkOption(), filteredRegistration.comparisonKey])
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="edit-registration-acct_1"]').trigger('click')
+    await flushPromises()
+    const ordinary = wrapper.getComponent(ReplayDatabaseComparisonEditor)
+    await ordinary.get('[data-testid="configuration-name"]').setValue('未保存名称')
+    await ordinary.get('[data-testid="compare-limit"]').setValue('900')
+    await ordinary.get('[data-testid="editor-sample-limit"]').setValue('7')
+    await ordinary.get('[data-testid="editor-max-partition-num"]').setValue('96')
+    await ordinary.get('[data-testid="move-selected-up-amount"]').trigger('click')
+    await ordinary.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+    await flushPromises()
+
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    const sqlEditor = wrapper.getComponent(CustomSqlEditor)
+    expect(sqlEditor.get('[data-testid="custom-sql-text"]').element.value).toBe(filteredDraftSql)
+    expect(sqlEditor.get('[data-testid="custom-sql-name"]').element.value).toBe('未保存名称')
+    expect(sqlEditor.get('[data-testid="custom-sql-limit"]').element.value).toBe('900')
+    expect(sqlEditor.get('[data-testid="custom-sql-sample"]').element.value).toBe('7')
+    expect(sqlEditor.get('[data-testid="custom-sql-max-partition"]').element.value).toBe('96')
+    expect(sqlEditor.text()).toContain('固定标识：acct_1')
+  })
+
+  it('ignores metadata returned for a registration after opening another row', async () => {
+    const other = { ...registrationRow, id: 88, tableName: 'loan', fields: [{ columnName: 'id' }] }
+    useRealMode([filteredRegistration, other])
+    comparisonApi.loadRegistration.mockImplementation(async id => id === 3 ? filteredRegistration : other)
+    let finishMetadata
+    comparisonApi.loadBaseColumns.mockReturnValueOnce(new Promise(resolve => { finishMetadata = resolve }))
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="configure-custom-sql-acct_1"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    await wrapper.get('[data-testid="configure-custom-sql-loan"]').trigger('click')
+    await flushPromises()
+    finishMetadata(filterBaseColumns)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe('SELECT id\nFROM loan')
+  })
+
+  it.each([
+    ['view-registration-loan', 'registration-detail-dialog'],
+    ['delete-registration-loan', 'list-delete-confirmation'],
+    ['open-version-history', 'version-history-list'],
+    ['audit-registration-loan', 'registration-audit-dialog'],
+    ['global-audit-query', 'registration-audit-dialog'],
+    ['open-initial-import', 'initial-import-dialog'],
+    ['generate-version', 'generation-backdrop'],
+  ])('keeps %s open when older SQL metadata arrives', async (action, dialog) => {
+    const other = { ...registrationRow, id: 88, tableName: 'loan', fields: [{ columnName: 'loan_id' }] }
+    useRealMode([filteredRegistration, other])
+    comparisonApi.loadRegistration.mockImplementation(async id => id === 3 ? filteredRegistration : other)
+    comparisonApi.loadVersions.mockResolvedValue({ items: [], page: 0, size: 20, total: 0 })
+    comparisonApi.loadRegistrationAudits.mockResolvedValue({ items: [] })
+    comparisonApi.searchGroupedAudits.mockResolvedValue({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })
+    let finishMetadata
+    comparisonApi.loadBaseColumns.mockReturnValueOnce(new Promise(resolve => { finishMetadata = resolve }))
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="configure-custom-sql-acct_1"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledExactlyOnceWith('acct')
+
+    await wrapper.get(`[data-testid="${action}"]`).trigger('click')
+    await flushPromises()
+    finishMetadata(filterBaseColumns)
+    await flushPromises()
+
+    expect(wrapper.find(`[data-testid="${dialog}"]`).exists()).toBe(true)
+    expect(wrapper.findComponent(CustomSqlEditor).exists()).toBe(false)
+  })
+
+  it.each([
+    ['open-custom-sql', 'custom-sql-dialog'],
+    ['edit-registration-loan', 'selected-table'],
+  ])('ignores an older registration detail response after %s', async (action, dialog) => {
+    const other = { ...registrationRow, id: 88, tableName: 'loan', fields: [{ columnName: 'loan_id', primaryKey: true }] }
+    useRealMode([filteredRegistration, other])
+    let finishDetail
+    comparisonApi.loadRegistration.mockReturnValueOnce(new Promise(resolve => { finishDetail = resolve })).mockResolvedValue(other)
+    comparisonApi.loadBaseColumns.mockResolvedValue(other.fields)
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="view-registration-acct_1"]').trigger('click')
+    expect(comparisonApi.loadRegistration).toHaveBeenCalledExactlyOnceWith(3)
+
+    await wrapper.get(`[data-testid="${action}"]`).trigger('click')
+    await flushPromises()
+    finishDetail(filteredRegistration)
+    await flushPromises()
+
+    expect(wrapper.find(`[data-testid="${dialog}"]`).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="registration-detail-dialog"]').exists()).toBe(false)
+  })
+
+  it.each(['close', 'change-table'])('ignores a pending ordinary conversion after %s', async canceledBy => {
+    useRealMode()
+    let finishMetadata
+    comparisonApi.loadBaseColumns.mockReturnValueOnce(new Promise(resolve => { finishMetadata = resolve }))
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="add-registration"]').trigger('click')
+    const ordinary = wrapper.getComponent(ReplayDatabaseComparisonEditor)
+    ordinary.vm.$emit('edit-custom-sql', filteredRegistration, true)
+    await flushPromises()
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    ordinary.vm.$emit(canceledBy)
+    finishMetadata(filterBaseColumns)
+    await flushPromises()
+
+    expect(wrapper.findComponent(CustomSqlEditor).exists()).toBe(false)
+    expect(wrapper.findComponent(ReplayDatabaseComparisonEditor).exists()).toBe(canceledBy === 'change-table')
+  })
+
   it.each(['add', 'edit', 'reregister'])('locks the ordinary %s request until persistence settles and permits retry after failure', async mode => {
     useRealMode()
     const wrapper = mount(ReplayDatabaseComparisonPage)
@@ -612,7 +817,7 @@ describe('ReplayDatabaseComparisonPage', () => {
     wrapper.unmount()
   })
 
-  it('keeps scope state and maps complete 422 scope errors inside the editor', async () => {
+  it('keeps the read-only filter visible when the ordinary save reports condition and limit errors', async () => {
     const row = {
       id: 3, tableName: 'kapb_busi_log', tableComment: '业务日志', domainName: '平台组',
       groupOwnerEmpNo: '101', groupOwnerName: '负责人', version: 1,
@@ -639,15 +844,16 @@ describe('ReplayDatabaseComparisonPage', () => {
     await flushPromises()
     await wrapper.get('[data-testid="edit-registration-kapb_busi_log"]').trigger('click')
     await flushPromises()
-    wrapper.findComponent(ReplayDatabaseComparisonEditor).vm.$emit('save', {
-      mode: 'edit', id: 3, version: 1, tableName: 'kapb_busi_log', fieldNames: ['id'],
-      domain: '平台组', groupOwnerEmpNo: '101', whereCondition: row.whereCondition, compareLimit: 1000,
-    })
+    await wrapper.get('[data-testid="submit-registration"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.findComponent(ReplayDatabaseComparisonEditor).exists()).toBe(true)
-    expect(wrapper.get('[data-testid="scope-editor"]').text()).toContain('条件值无效')
-    expect(wrapper.get('[data-testid="scope-editor"]').text()).toContain('比对条数无效')
+    expect(comparisonApi.updateRegistration).toHaveBeenCalledExactlyOnceWith(3, expect.objectContaining({
+      whereCondition: row.whereCondition, compareLimit: 1000,
+    }))
+    const editor = wrapper.getComponent(ReplayDatabaseComparisonEditor)
+    expect(editor.get('[data-testid="legacy-where-preview"]').text()).toContain("where status = '1'")
+    expect(editor.get('[data-testid="compare-limit"]').element.value).toBe('1000')
+    expect(editor.get('.scope-block [role="alert"]').text()).toContain('条件值无效；比对条数无效')
   })
 
   it('keeps the editor and displays a failed delete without losing the registration', async () => {
@@ -966,7 +1172,7 @@ describe('ReplayDatabaseComparisonPage', () => {
     expect(comparisonApi.loadRegistration).toHaveBeenCalledWith(35)
     expect(wrapper.get('[data-testid="custom-sql-dialog"] h3').text()).toBe(deleted ? '重新登记自定义 SQL' : '编辑自定义 SQL')
     expect(wrapper.get('[data-testid="save-custom-sql"]').text()).toBe(deleted ? '重新登记' : '保存')
-    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(hasCustomSql ? savedSql : '')
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(hasCustomSql ? savedSql : 'SELECT id\nFROM acct')
     if (hasCustomSql) {
       await reanalyzeSavedSql(wrapper, registration)
     } else {
@@ -982,6 +1188,109 @@ describe('ReplayDatabaseComparisonPage', () => {
       fieldNames: [hasCustomSql ? 'legacy_id' : 'id'], resultKeyColumns: [hasCustomSql ? 'legacy_id' : 'id'],
     }))
     expect(comparisonApi.updateRegistration).not.toHaveBeenCalled()
+    expect(comparisonApi.reregisterRegistration).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current SQL draft when loading an original filtered registration fails and allows retry', async () => {
+    useRealMode()
+    const draftSql = 'select id from acct'
+    comparisonApi.analyzeCustomSql.mockResolvedValue({ sql: draftSql, sourceTableName: 'acct',
+      resultColumns: [{ columnName: 'id' }], keyOptions: [pkOption()] })
+    comparisonApi.createCustomSqlRegistration.mockRejectedValue(Object.assign(new Error('表 acct 已登记'), {
+      status: 409, code: 'DUPLICATE_REGISTRATION', data: { existingId: 3 },
+    }))
+    comparisonApi.loadRegistration.mockResolvedValue(filteredRegistration)
+    comparisonApi.loadBaseColumns.mockRejectedValueOnce(new Error('母库连接暂不可用')).mockResolvedValueOnce(filterBaseColumns)
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="open-custom-sql"]').trigger('click')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(draftSql)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="open-existing-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="custom-sql-error"]').text()).toContain('母库连接暂不可用')
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(draftSql)
+
+    await wrapper.get('[data-testid="open-existing-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(filteredDraftSql)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(comparisonApi.updateCustomSqlRegistration).not.toHaveBeenCalled()
+  })
+
+  it.each(['ordinary', 'SQL'])('recovers a deleted ordinary registration with no fields through %s', async nextEditor => {
+    const deleted = { ...filteredRegistration, deleted: true, customSql: null, fields: [], fieldCount: 0, fieldPreview: [],
+      comparisonKey: pkOption(), groupOwnerName: '负责人', groupOwnerEmpNo: '101' }
+    useRealMode()
+    comparisonApi.loadOptions.mockResolvedValue({ canConfigurePartitions: true })
+    comparisonApi.loadRegistration.mockResolvedValue(deleted)
+    comparisonApi.loadBaseColumns.mockResolvedValue(filterBaseColumns)
+    comparisonApi.loadBaseKeys.mockResolvedValue([pkOption()])
+    const draftSql = 'SELECT id FROM acct'
+    comparisonApi.analyzeCustomSql.mockResolvedValueOnce({ sql: draftSql, sourceTableName: 'acct',
+      resultColumns: [{ columnName: 'id' }], keyOptions: [pkOption()] })
+    comparisonApi.createCustomSqlRegistration.mockRejectedValueOnce(Object.assign(new Error('表 acct 已登记'), {
+      status: 409, code: 'DUPLICATE_REGISTRATION', data: { existingId: 3 },
+    }))
+
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="open-custom-sql"]').trigger('click')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(draftSql)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="open-existing-custom-sql"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(CustomSqlEditor).exists()).toBe(false)
+    const editor = wrapper.getComponent(ReplayDatabaseComparisonEditor)
+    expect(editor.get('[data-testid="editor-title"]').text()).toBe('重新登记')
+    expect(editor.get('[data-testid="registration-save-error"]').text()).toContain('重新选择比对字段')
+    expect(editor.get('[data-testid="selected-table"]').text()).toContain('acct')
+    expect(editor.text()).toContain('固定标识：acct_1')
+    expect(editor.get('[data-testid="configuration-name"]').element.value).toBe('旧过滤配置')
+    expect(editor.get('[data-testid="legacy-where-preview"]').text()).toContain('where region_id >= 12')
+    expect(editor.get('[data-testid="compare-limit"]').element.value).toBe('1000')
+    expect(editor.get('[data-testid="editor-sample-limit"]').element.value).toBe('0')
+    expect(editor.get('[data-testid="editor-max-partition-num"]').element.value).toBe('100')
+    expect(comparisonApi.loadBaseColumns).toHaveBeenCalledExactlyOnceWith('acct')
+    await editor.get('[data-testid="available-field-amount"]').setValue(true)
+    await editor.get('[data-testid="move-fields-right"]').trigger('click')
+
+    if (nextEditor === 'ordinary') {
+      await editor.get('[data-testid="submit-registration"]').trigger('click')
+      await flushPromises()
+      expect(comparisonApi.reregisterRegistration).toHaveBeenCalledExactlyOnceWith(3, expect.objectContaining({
+        version: 7, tableName: 'acct_1', configurationName: '旧过滤配置', fieldNames: ['id', 'amount'], comparisonKeyName: 'acct_pk',
+        whereCondition: deleted.whereCondition, compareLimit: 1000, sampleLimit: 0, maxPartitionNum: 100,
+      }))
+      expect(comparisonApi.updateCustomSqlRegistration).not.toHaveBeenCalled()
+      return
+    }
+
+    await editor.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+    await flushPromises()
+    const restoredSql = 'SELECT id, amount\nFROM acct\nwhere region_id >= 12'
+    expect(wrapper.get('[data-testid="custom-sql-dialog"] h3').text()).toBe('重新登记自定义 SQL')
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(restoredSql)
+    expect(wrapper.get('[data-testid="custom-sql-partition"]').element.value).toBe('16')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    comparisonApi.analyzeCustomSql.mockResolvedValueOnce({ sql: restoredSql, sourceTableName: 'acct',
+      resultColumns: filterBaseColumns.slice(0, 2), keyOptions: [pkOption()] })
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.updateCustomSqlRegistration).toHaveBeenCalledExactlyOnceWith(3, {
+      version: 7, displayName: '旧过滤配置', sourceTableName: 'acct', sql: restoredSql, fieldNames: ['id', 'amount'],
+      resultKeyColumns: ['id'], compareLimit: 1000, sampleLimit: 0, partitionNum: 16, maxPartitionNum: 100,
+    })
     expect(comparisonApi.reregisterRegistration).not.toHaveBeenCalled()
   })
 

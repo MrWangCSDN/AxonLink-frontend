@@ -11,6 +11,8 @@ const columns = [
 const primary = { indexType: 'PRIMARY_KEY', indexName: 'acct_pk', columnNames: ['currency'] }
 const alternate = { indexType: 'UNIQUE_INDEX', indexName: 'acct_uq', columnNames: ['total_amt', 'currency'] }
 const analysis = { sql, sourceTableName: 'acct', sourceTableComment: '账户表', resultColumns: columns, candidateKeyColumns: ['currency'], keyOptions: [primary], domainName: '存款组', reviserName: '张三', groupOwnerName: '李经理' }
+const draftSql = 'SELECT currency, total_amt\nFROM acct'
+const filteredDraftSql = `${draftSql}\nWHERE currency = 'CNY'`
 const analyze = vi.fn()
 const parse = async wrapper => {
   await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql)
@@ -19,6 +21,107 @@ const parse = async wrapper => {
 }
 
 describe('custom SQL registration editor', () => {
+  it('opens an unpersisted conversion as a new registration and requires fresh SQL analysis', async () => {
+    const initial = { sourceTableName: 'acct', fields: columns, configurationName: '当前草稿',
+      customSqlDraft: { sql, sourceTableName: 'acct' }, metadataValidation: { status: 'VALID' }, sampleLimit: -1, partitionNum: 16 }
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    expect(wrapper.get('h3').text()).toBe('自定义 SQL 登记')
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+    expect(wrapper.get('[data-testid="custom-sql-sample-mode"]').element.value).toBe('LIMITED')
+    expect(wrapper.get('[data-testid="custom-sql-sample"]').element.value).toBe('100')
+    expect(wrapper.get('[data-testid="custom-sql-partition"]').element.value).toBe('1')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toEqual({ displayName: '当前草稿', sourceTableName: 'acct', sql,
+      fieldNames: ['currency', 'total_amt'], resultKeyColumns: ['currency'], compareLimit: null, maxPartitionNum: 64 })
+  })
+
+  it('restores the explicitly selected ordinary unique index even when a primary key has the same columns', async () => {
+    const selected = { ...primary, indexName: 'currency_uq', indexType: 'UNIQUE_INDEX' }
+    const initial = { id: 2, version: 7, customSqlDraft: { sql, sourceTableName: 'acct' },
+      fields: [...columns].reverse(), comparisonKey: selected }
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary, selected] })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('currency_uq')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 2, version: 7, fieldNames: ['total_amt', 'currency'] })
+  })
+
+  it('requires a new selection when the converted ordinary key no longer exists', async () => {
+    const initial = { id: 2, version: 7, customSqlDraft: { sql, sourceTableName: 'acct' }, fields: columns,
+      comparisonKey: { ...primary, indexName: 'removed_uq', indexType: 'UNIQUE_INDEX' } }
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="sql-source-index"]').setValue(primary.indexName)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it.each([
+    { origin: 'saved', identity: { id: 2, version: 7 }, createAdditionalConfiguration: false },
+    { origin: 'unsaved', identity: { id: null, version: null }, createAdditionalConfiguration: false },
+    { origin: 'copied', identity: { id: 2, version: 7 }, createAdditionalConfiguration: true },
+  ])('keeps the ordinary key when WHERE is added before first analysis ($origin)', async ({ identity, createAdditionalConfiguration }) => {
+    const initial = { ...identity, fields: columns, comparisonKey: alternate,
+      customSqlDraft: { sql: draftSql, sourceTableName: 'acct' } }
+    analyze.mockResolvedValue({ ...analysis, sql: filteredDraftSql, keyOptions: [primary, alternate] })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, createAdditionalConfiguration } })
+
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(filteredDraftSql)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe(alternate.indexName)
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ sql: filteredDraftSql, resultKeyColumns: ['total_amt', 'currency'] })
+  })
+
+  it('keeps a newly selected key when editing WHERE after analysis of a conversion', async () => {
+    const initial = { id: 2, version: 7, fields: columns, comparisonKey: primary,
+      customSqlDraft: { sql: draftSql, sourceTableName: 'acct' } }
+    analyze.mockResolvedValueOnce({ ...analysis, sql: draftSql, keyOptions: [primary, alternate] })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="sql-source-index"]').setValue(alternate.indexName)
+
+    analyze.mockResolvedValueOnce({ ...analysis, sql: filteredDraftSql, keyOptions: [primary, alternate] })
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(filteredDraftSql)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe(alternate.indexName)
+  })
+
+  it('requires a new key when the projection removes a column from the selected conversion key', async () => {
+    const initial = { id: 2, version: 7, fields: columns, comparisonKey: alternate,
+      customSqlDraft: { sql: draftSql, sourceTableName: 'acct' } }
+    analyze.mockResolvedValueOnce({ ...analysis, sql: draftSql, keyOptions: [primary, alternate] })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze } })
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+
+    const reducedSql = 'SELECT currency\nFROM acct'
+    analyze.mockResolvedValueOnce({ ...analysis, sql: reducedSql, resultColumns: [columns[0]] })
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(reducedSql)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
+    expect(wrapper.get('.validation-message').text()).toContain('请选择来源比对键')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="sql-source-index"]').setValue(primary.indexName)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
   it('copies a SQL configuration into a new named registration without its original identity', async () => {
     const initial = { id: 11, version: 4, tableName: 'acct_1', sourceTableName: 'acct', configurationName: '汇总一',
       sampleLimit: -1, partitionNum: 8, maxPartitionNum: 128, compareLimit: 22,
@@ -37,15 +140,16 @@ describe('custom SQL registration editor', () => {
     expect(payload).not.toHaveProperty('version')
   })
 
-  it('requires a choice among indexes and selects every column of a composite key', async () => {
-    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary, alternate] })
+  it.each([[primary, alternate], [alternate, primary]])('defaults to the primary key and allows selecting a complete unique index (%j)', async (...options) => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: options })
     const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
     await parse(wrapper)
     const picker = wrapper.get('[data-testid="sql-source-index"]')
     expect(picker.text()).toContain('acct_pk')
     expect(picker.text()).toContain('acct_uq')
     expect(picker.text()).toContain('total_amt, currency')
-    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(picker.element.value).toBe('acct_pk')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
     await wrapper.get('[data-testid="sql-select-total_amt"]').setValue(false)
     await picker.setValue(alternate.indexName)
     expect(wrapper.get('[data-testid="sql-select-total_amt"]').element.checked).toBe(true)
@@ -54,8 +158,108 @@ describe('custom SQL registration editor', () => {
     expect(wrapper.emitted('save').at(-1)[0].resultKeyColumns).toEqual(alternate.columnNames)
     await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
     await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('acct_uq')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql + ' ')
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('acct_pk')
+  })
+
+  it.each([
+    [{ indexType: 'INDEX', indexName: 'ordinary_idx', columnNames: ['currency'] }],
+    [{ indexType: 'UNIQUE_INDEX', indexName: 'incomplete_uq', columnNames: ['currency', 'missing_column'] }],
+  ])('blocks save when only an ordinary index or an incomplete unique index is returned (%j)', async option => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [option] })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-source-index"]').find(`option[value="${option.indexName}"]`).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.get('.validation-message').text()).toContain('完整主键或唯一索引')
+  })
+
+  it('excludes ordinary indexes while retaining a usable unique index', async () => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [
+      { indexType: 'INDEX', indexName: 'ordinary_idx', columnNames: ['currency'] }, alternate,
+    ] })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    await parse(wrapper)
+    const picker = wrapper.get('[data-testid="sql-source-index"]')
+    expect(picker.text()).not.toContain('ordinary_idx')
+    expect(picker.element.value).toBe('acct_uq')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0].resultKeyColumns).toEqual(['total_amt', 'currency'])
+  })
+
+  it('requires an explicit selection when multiple unique indexes match without a primary key', async () => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [
+      { indexType: 'UNIQUE_INDEX', indexName: 'currency_uq', columnNames: ['currency'] }, alternate,
+    ] })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    await parse(wrapper)
     expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
     expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="sql-source-index"]').setValue('currency_uq')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('preserves a previously saved valid unique key when opening an existing configuration', async () => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary, alternate] })
+    const initial = { customSql: analysis, fields: columns, comparisonKey: { indexType: 'RESULT_KEY', columnNames: ['total_amt', 'currency'] } }
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration: initial } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('acct_uq')
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('acct_uq')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0].resultKeyColumns).toEqual(['total_amt', 'currency'])
+  })
+
+  it('keeps a selected unique key when SQL analysis fails and is retried without changing SQL', async () => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary, alternate] })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="sql-source-index"]').setValue('acct_uq')
+    analyze.mockRejectedValueOnce(new Error('metadata unavailable'))
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('acct_uq')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0].resultKeyColumns).toEqual(['total_amt', 'currency'])
+  })
+
+  it('keeps an invalidated selected unique key blocked across repeated analysis until a new key is chosen', async () => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary, alternate] })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="sql-source-index"]').setValue('acct_uq')
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary] })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
+      expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    }
+    await wrapper.get('[data-testid="sql-source-index"]').setValue('acct_pk')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+  })
+
+  it('requires selecting a new key when the saved result key no longer matches any complete index', async () => {
+    analyze.mockResolvedValue({ ...analysis, keyOptions: [primary, alternate] })
+    const initial = { customSql: analysis, fields: columns, comparisonKey: { indexType: 'RESULT_KEY', columnNames: ['total_amt'] } }
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration: initial } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="sql-source-index"]').setValue('acct_pk')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
   })
 
   it.each([[[], '完整'], [undefined, '服务版本']])('keeps analyzed fields but blocks save without current index options', async (keyOptions, message) => {
@@ -67,7 +271,7 @@ describe('custom SQL registration editor', () => {
     expect(wrapper.get('.validation-message').text()).toContain(message)
   })
 
-  it('resolves saved keys only after fresh analysis and requires a choice for duplicate indexes', async () => {
+  it('resolves saved keys after fresh analysis and prefers the primary key when equivalent indexes match', async () => {
     const initial = { customSql: analysis, fields: [{ columnName: 'currency' }], comparisonKey: { columnNames: ['currency'] } }
     const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration: initial } })
     expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
@@ -78,9 +282,9 @@ describe('custom SQL registration editor', () => {
     analyze.mockResolvedValueOnce({ ...analysis, keyOptions: [primary, duplicate] })
     await parse(wrapper)
     const picker = wrapper.get('[data-testid="sql-source-index"]')
-    expect(picker.element.value).toBe('')
+    expect(picker.element.value).toBe(primary.indexName)
     expect(picker.text()).toContain('also_currency')
-    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
     await picker.setValue(duplicate.indexName)
     expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
     analyze.mockResolvedValueOnce({ ...analysis, keyOptions: [] })

@@ -10,7 +10,6 @@ vi.mock('../../api/replayDatabaseComparison.js', () => ({
 import * as comparisonApi from '../../api/replayDatabaseComparison.js'
 import { metadataColumns, metadataTables } from './replayDatabaseComparison.spec-fixtures.js'
 import ReplayDatabaseComparisonEditor from './ReplayDatabaseComparisonEditor.vue'
-import ReplayDatabaseComparisonScopeEditor from './ReplayDatabaseComparisonScopeEditor.vue'
 
 const registrations = [{
   id: 12,
@@ -95,7 +94,7 @@ describe('ReplayDatabaseComparisonEditor', () => {
     const initialRegistration = { id: 41, version: 3, tableName: 'acct_1', sourceTableName: 'acct',
       configurationName: '状态一', fields, sampleLimit: -1, partitionNum: 8, maxPartitionNum: 120,
       comparisonKey: { indexName: 'PRIMARY', indexType: 'PRIMARY_KEY', columnNames: ['id'] }, compareLimit: 20,
-      whereCondition: { connector: 'AND', groups: [{ connector: 'AND', conditions: [{ columnName: 'amount', operator: 'GT', values: ['0'] }] }] } }
+      whereCondition: { connector: 'AND', groups: [] } }
     const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
       initialRegistration, createAdditionalConfiguration: true, loadColumns, canConfigureSampleLimit: true,
     } })
@@ -108,9 +107,43 @@ describe('ReplayDatabaseComparisonEditor', () => {
     await flushPromises()
     expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ mode: 'add', tableName: 'acct', configurationName: '状态二',
       createAdditionalConfiguration: true, sampleLimit: -1, partitionNum: 8, maxPartitionNum: 120, compareLimit: 20,
-      comparisonKeyName: 'PRIMARY', fieldNames: ['id', 'amount'], whereCondition: initialRegistration.whereCondition })
+      comparisonKeyName: 'PRIMARY', fieldNames: ['id', 'amount'], whereCondition: null })
     expect(wrapper.emitted('save').at(-1)[0]).not.toHaveProperty('id')
     expect(wrapper.emitted('save').at(-1)[0]).not.toHaveProperty('version')
+    wrapper.unmount()
+  })
+
+  it.each([
+    { action: 'copy without permission', additional: true, allowed: false, sourceSample: 0, sample: 100, partitions: 1 },
+    { action: 'copy an all-samples configuration without permission', additional: true, allowed: false, sourceSample: -1, sample: 100, partitions: 1 },
+    { action: 'copy with permission', additional: true, allowed: true, sourceSample: 0, sample: 0, partitions: 16 },
+    { action: 'edit in place without permission', additional: false, allowed: false, sourceSample: 0, sample: 0, partitions: 16 },
+  ])('shows and transfers the effective sample and read partition parameters on $action', async ({ additional, allowed, sourceSample, sample, partitions }) => {
+    const registration = { id: 41, version: 3, tableName: 'acct_1', sourceTableName: 'acct',
+      fields: [{ name: 'id' }], sampleLimit: sourceSample, partitionNum: 16, maxPartitionNum: 128 }
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
+      initialRegistration: registration, createAdditionalConfiguration: additional, canConfigureSampleLimit: allowed,
+      loadColumns: () => [{ columnName: 'id', primaryKey: true }],
+    } })
+    await flushPromises()
+
+    const input = wrapper.get('[data-testid="editor-sample-limit"]')
+    expect(wrapper.get('[data-testid="editor-sample-mode"]').element.value).toBe('LIMITED')
+    expect(input.element.value).toBe(String(sample))
+    expect(input.element.disabled).toBe(!allowed)
+
+    await wrapper.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+    expect(wrapper.emitted('edit-custom-sql')[0][0]).toMatchObject({ sampleLimit: sample, partitionNum: partitions, maxPartitionNum: 128 })
+    await wrapper.get('[data-testid="submit-registration"]').trigger('click')
+    await flushPromises()
+    const [save] = wrapper.emitted('save')[0]
+    expect(save.maxPartitionNum).toBe(128)
+    if (allowed) {
+      expect(save).toMatchObject({ sampleLimit: sample, partitionNum: partitions })
+    } else {
+      expect(save).not.toHaveProperty('sampleLimit')
+      expect(save).not.toHaveProperty('partitionNum')
+    }
     wrapper.unmount()
   })
 
@@ -144,6 +177,23 @@ describe('ReplayDatabaseComparisonEditor', () => {
     await wrapper.get('[data-testid="submit-registration"]').trigger('click')
     await flushPromises()
     expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ mode: 'add', tableName: 'acct', createAdditionalConfiguration: true, configurationName: '默认配置' })
+    wrapper.unmount()
+  })
+
+  it('hands off copying a legacy filtered configuration as an additional SQL draft', async () => {
+    const registration = { id: 41, version: 3, tableName: 'acct_1', sourceTableName: 'acct', fields: [{ name: 'id' }],
+      whereCondition: { connector: 'AND', groups: [{ connector: 'AND', conditions: [{ columnName: 'amount', operator: 'GT', values: ['0'] }] }] } }
+    const loadRegistration = vi.fn().mockResolvedValue(registration)
+    const loadColumns = vi.fn(() => [{ columnName: 'id', primaryKey: true }])
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: { loadRegistration, loadColumns,
+      searchTables: () => [{ tableName: 'acct', registrationStatus: 'ACTIVE', registrationId: 41 }],
+    } })
+    await waitForTableSearch(wrapper, 'acct')
+    await wrapper.get('[data-testid="new-table-configuration"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('edit-custom-sql')).toEqual([[registration, true]])
+    expect(loadColumns).not.toHaveBeenCalled()
+    expect(wrapper.emitted('save')).toBeUndefined()
     wrapper.unmount()
   })
   beforeEach(() => {
@@ -896,6 +946,9 @@ describe('ReplayDatabaseComparisonEditor', () => {
     expect(wrapper.text()).not.toContain('legacy_field')
     expect(wrapper.find('.selected-table .text-button').exists()).toBe(true)
     expect(loadRegistration).toHaveBeenCalledWith(77)
+    await wrapper.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+    expect(wrapper.emitted('edit-custom-sql')[0][0]).toMatchObject({ id: 77, version: 4, deleted: true })
+    expect(wrapper.emitted('save')).toBeUndefined()
     await wrapper.get('[data-testid="submit-registration"]').trigger('click')
     await Promise.resolve()
     expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
@@ -903,13 +956,13 @@ describe('ReplayDatabaseComparisonEditor', () => {
     })
   })
 
-  it('loads and saves the structured comparison scope', async () => {
+  it('shows legacy conditions read-only and keeps the original condition on ordinary save', async () => {
     const registration = {
       ...registrations[0],
       whereCondition: {
         connector: 'AND',
         groups: [{ connector: 'AND', conditions: [
-          { columnName: 'status_cd', operator: 'EQ', values: ['1'] },
+          { columnName: 'status_cd', operator: 'EQ', values: [1] },
         ] }],
       },
       compareLimit: 1000,
@@ -917,9 +970,13 @@ describe('ReplayDatabaseComparisonEditor', () => {
     const wrapper = mount(ReplayDatabaseComparisonEditor, {
       props: { registrations: [registration], initialRegistration: registration },
     })
-    const scope = wrapper.findComponent(ReplayDatabaseComparisonScopeEditor)
-    expect(scope.props('compareLimit')).toBe(1000)
-    scope.vm.$emit('update:compareLimit', 2000)
+    expect(wrapper.get('[data-testid="legacy-where-preview"]').text()).toContain("status_cd = '1'")
+    expect(wrapper.get('[data-testid="legacy-where-preview"]').find('input, select, button').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="add-condition-group"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="use-custom-sql-filter"]').text()).toContain('使用自定义 SQL 过滤')
+    const compareLimit = wrapper.get('[data-testid="compare-limit"]')
+    expect(compareLimit.element.value).toBe('1000')
+    await compareLimit.setValue('2000')
     await wrapper.get('[data-testid="submit-registration"]').trigger('click')
     await Promise.resolve()
 
@@ -927,6 +984,58 @@ describe('ReplayDatabaseComparisonEditor', () => {
       whereCondition: registration.whereCondition,
       compareLimit: 2000,
     })
+    wrapper.unmount()
+  })
+
+  it.each(['', '   '])('preserves a legacy text equality filter with value %j on ordinary save', async value => {
+    const whereCondition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [
+      { columnName: 'status_cd', operator: 'EQ', values: [value] },
+    ] }] }
+    const registration = { ...registrations[0], whereCondition }
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: { initialRegistration: registration } })
+    await wrapper.get('[data-testid="compare-limit"]').setValue('50')
+
+    const submit = wrapper.get('[data-testid="submit-registration"]')
+    expect(submit.element.disabled).toBe(false)
+    await submit.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ whereCondition, compareLimit: 50 })
+    wrapper.unmount()
+  })
+
+  it('validates the independent comparison limit and saves new configurations without a WHERE', async () => {
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
+      loadColumns: () => [{ columnName: 'id', primaryKey: true }],
+      searchTables: () => [{ tableName: 'account', registrationStatus: 'UNREGISTERED' }],
+    } })
+    await waitForTableSearch(wrapper, 'account')
+    await wrapper.get('[data-testid="table-search-result"]').trigger('click')
+    expect(wrapper.find('[data-testid="add-condition-group"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="legacy-where-preview"]').exists()).toBe(false)
+    const input = wrapper.get('[data-testid="compare-limit"]')
+    const save = wrapper.get('[data-testid="submit-registration"]')
+    const convert = wrapper.get('[data-testid="use-custom-sql-filter"]')
+    for (const value of ['0', '10000001', '1.5']) {
+      await input.setValue(value)
+      expect(save.element.disabled).toBe(true)
+      expect(convert.element.disabled).toBe(true)
+      expect(wrapper.get('[data-testid="registration-save-hint"]').text()).toContain('比对条数')
+    }
+    for (const [value, expected] of [['1', 1], ['10000000', 10000000], ['', null]]) {
+      await input.setValue(value)
+      expect(convert.element.disabled).toBe(false)
+      await save.trigger('click')
+      expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ compareLimit: expected, whereCondition: null })
+    }
+    await convert.trigger('click')
+    const [draft, createAdditional] = wrapper.emitted('edit-custom-sql')[0]
+    expect(draft).toMatchObject({ id: null, version: null, tableName: 'account', comparisonCode: 'account',
+      sourceTableName: 'account', whereCondition: null, compareLimit: null,
+      fields: [{ name: 'id', comparisonOrder: 1 }],
+      comparisonKey: { indexName: 'PRIMARY', indexType: 'PRIMARY_KEY', columnNames: ['id'] } })
+    expect(createAdditional).toBe(false)
+    wrapper.unmount()
   })
 
   it('warns when the ordered primary keys used by a limited comparison changed', () => {
@@ -1021,18 +1130,17 @@ describe('ReplayDatabaseComparisonEditor', () => {
       .mockReturnValueOnce(columns)
       .mockRejectedValueOnce(new Error('母库连接超时，请稍后重试'))
       .mockResolvedValue(columns)
+    const condition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [
+      { columnName: 'currency_cd', operator: 'EQ', values: ['CNY'] },
+    ] }] }
     const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
-      initialRegistration: registrations[0], registrations, loadColumns, canConfigureSampleLimit: true,
+      initialRegistration: { ...registrations[0], whereCondition: condition }, registrations, loadColumns, canConfigureSampleLimit: true,
     } })
     try {
       await wrapper.get('[data-testid="editor-sample-limit"]').setValue('13')
       await wrapper.get('[data-testid="move-selected-up-currency_cd"]').trigger('click')
-      const condition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [
-        { columnName: 'currency_cd', operator: 'EQ', values: ['CNY'] },
-      ] }] }
-      const scope = wrapper.getComponent(ReplayDatabaseComparisonScopeEditor)
-      scope.vm.$emit('update:modelValue', condition)
-      scope.vm.$emit('update:compareLimit', 100)
+      const compareLimit = wrapper.get('[data-testid="compare-limit"]')
+      await compareLimit.setValue('100')
       await flushPromises()
       await wrapper.get('[data-testid="submit-registration"]').trigger('click')
       await flushPromises()
@@ -1041,8 +1149,9 @@ describe('ReplayDatabaseComparisonEditor', () => {
       expect(wrapper.get('[data-testid="registration-metadata-error"]').text()).toContain('母库连接超时，请稍后重试')
       expect(selectedNames(wrapper)).toEqual(['currency_cd', 'fzn_cntl_id'])
       expect(wrapper.get('[data-testid="editor-sample-limit"]').element.value).toBe('13')
-      expect(scope.props('modelValue')).toEqual(condition)
-      expect(scope.props('compareLimit')).toBe(100)
+      expect(wrapper.get('[data-testid="legacy-where-preview"]').text()).toContain("currency_cd = 'CNY'")
+      expect(compareLimit.element.value).toBe('100')
+      expect(wrapper.get('[data-testid="use-custom-sql-filter"]').element.disabled).toBe(true)
       expect(wrapper.find('[data-testid="primary-key-missing-warning"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="missing-fields-warning"]').exists()).toBe(false)
       expect(wrapper.get('[data-testid="submit-registration"]').element.disabled).toBe(false)
@@ -1097,6 +1206,41 @@ describe('ReplayDatabaseComparisonEditor', () => {
   const unique = { indexName: 'acct_uq', indexType: 'UNIQUE_INDEX', columnNames: ['code', 'tenant'] }
   const keyRegistration = { ...registrations[0], fields: [{ name: 'id' }] }
 
+  it('converts the current ordinary draft with the full selected index, ordered fields, and parameters', async () => {
+    const conditionColumn = { columnName: 'amount', columnComment: '金额', dataType: 'DECIMAL' }
+    const memoColumn = { columnName: 'memo', columnComment: '备注', dataType: 'VARCHAR(20)', ordinalPosition: 4 }
+    const columns = [...keyColumns, memoColumn, conditionColumn]
+    const whereCondition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [
+      { columnName: 'amount', operator: 'GT', values: ['10'] },
+    ] }] }
+    const registration = { ...keyRegistration, tableName: 'acct_1', comparisonCode: 'acct_1', sourceTableName: 'acct',
+      fields: [{ name: 'id' }, { name: 'memo' }], comparisonKey: primary,
+      configurationName: '旧名称', whereCondition, sampleLimit: 17, partitionNum: 4, maxPartitionNum: 64 }
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
+      initialRegistration: registration, loadColumns: () => columns, loadKeys: () => [primary, unique],
+      canConfigureSampleLimit: true,
+    } })
+    await flushPromises()
+    await wrapper.get('[data-testid="configuration-name"]').setValue(' 当前配置 ')
+    await wrapper.get('[data-testid="comparison-key-select"]').setValue('acct_uq')
+    await wrapper.get('[data-testid="move-selected-up-tenant"]').trigger('click')
+    await wrapper.get('[data-testid="compare-limit"]').setValue('350')
+    await wrapper.get('[data-testid="editor-sample-mode"]').setValue('ALL')
+    await wrapper.get('[data-testid="editor-max-partition-num"]').setValue('128')
+    await wrapper.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+
+    const [draft, createAdditional, fullColumns] = wrapper.emitted('edit-custom-sql')[0]
+    expect(draft).toMatchObject({ id: 12, version: 3, tableName: 'acct_1', comparisonCode: 'acct_1', sourceTableName: 'acct',
+      configurationName: '当前配置', whereCondition, comparisonKey: unique,
+      fields: [{ name: 'memo', comment: '备注', dataType: 'VARCHAR(20)', ordinalPosition: 4, comparisonOrder: 1 },
+        { name: 'tenant', comparisonOrder: 2 }, { name: 'code', comparisonOrder: 3 }],
+      compareLimit: 350, sampleLimit: -1, partitionNum: 4, maxPartitionNum: 128 })
+    expect(createAdditional).toBe(false)
+    expect(fullColumns).toEqual(columns)
+    expect(wrapper.emitted('save')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it.each([
     { indexName: 'acct_pkey', indexType: 'PRIMARY_KEY', savedColumns: ['id', 'tenant'], currentColumns: ['tenant', 'id'] },
     { indexName: 'acct_uq', indexType: 'UNIQUE_INDEX', savedColumns: ['code', 'tenant'], currentColumns: ['tenant', 'code'] },
@@ -1119,6 +1263,7 @@ describe('ReplayDatabaseComparisonEditor', () => {
       const select = wrapper.get('[data-testid="comparison-key-select"]')
       const invalidOption = select.findAll('option').find(option => option.element.disabled)
       expect(wrapper.get('[data-testid="submit-registration"]').element.disabled).toBe(true)
+      expect(wrapper.get('[data-testid="use-custom-sql-filter"]').element.disabled).toBe(true)
       expect(invalidOption.text()).toContain('已失效')
       expect(invalidOption.element.value).not.toBe(indexName)
       expect(select.element.value).toBe(invalidOption.element.value)
@@ -1182,13 +1327,11 @@ describe('ReplayDatabaseComparisonEditor', () => {
     expect(rows.every(row => row.get('input').element.disabled)).toBe(true)
     expect(rows.every(row => row.text().includes('唯一索引') && !row.text().includes('比对键'))).toBe(true)
     expect(wrapper.findAll('[data-testid="selected-fields"] .primary-key-marker')).toHaveLength(0)
-    wrapper.getComponent(ReplayDatabaseComparisonScopeEditor).vm.$emit('update:compareLimit', 5)
-    await flushPromises()
-    expect(wrapper.getComponent(ReplayDatabaseComparisonScopeEditor).props('primaryKeyColumns')).toEqual(['code', 'tenant'])
+    await wrapper.get('[data-testid="compare-limit"]').setValue('5')
     await wrapper.get('[data-testid="submit-registration"]').trigger('click')
     await flushPromises()
     expect(loadKeys).toHaveBeenCalledTimes(2)
-    expect(wrapper.emitted('save')[0][0]).toMatchObject({ comparisonKeyName: 'acct_uq', fieldNames: ['code', 'tenant'] })
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ comparisonKeyName: 'acct_uq', fieldNames: ['code', 'tenant'], compareLimit: 5 })
     wrapper.unmount()
   })
 
@@ -1229,6 +1372,31 @@ describe('ReplayDatabaseComparisonEditor', () => {
     wrapper.unmount()
   })
 
+  it.each(['save', 'convert'])('retains an explicitly saved physical primary key as an ordinary field when choosing to %s', async action => {
+    const comparisonKey = { ...unique, columnNames: ['code'] }
+    const registration = { ...keyRegistration, comparisonKey, fields: [{ name: 'code' }, { name: 'id' }, { name: 'memo' }] }
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
+      initialRegistration: registration,
+      loadColumns: () => [...keyColumns, { columnName: 'memo', ordinalPosition: 4 }],
+      loadKeys: () => [primary, comparisonKey],
+    } })
+    await flushPromises()
+    await wrapper.get('[data-testid="compare-limit"]').setValue('20')
+
+    if (action === 'save') {
+      await wrapper.get('[data-testid="submit-registration"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.emitted('save')[0][0]).toMatchObject({ comparisonKeyName: 'acct_uq', compareLimit: 20,
+        fieldNames: ['code', 'id', 'memo'] })
+    } else {
+      await wrapper.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+      expect(wrapper.emitted('edit-custom-sql')[0][0]).toMatchObject({ comparisonKey,
+        fields: [{ name: 'code', comparisonOrder: 1 }, { name: 'id', comparisonOrder: 2 }, { name: 'memo', comparisonOrder: 3 }] })
+    }
+    expect(selectedNames(wrapper)).toEqual(['code', 'id', 'memo'])
+    wrapper.unmount()
+  })
+
   it('allows removing a missing saved unique-index column while protecting its remaining columns', async () => {
     const registration = {
       ...keyRegistration,
@@ -1244,14 +1412,16 @@ describe('ReplayDatabaseComparisonEditor', () => {
     await flushPromises()
 
     const rows = wrapper.findAll('[data-testid="selected-field-row"]')
-    expect(selectedNames(wrapper)).toEqual(['code', 'tenant', 'memo'])
+    expect(selectedNames(wrapper)).toEqual(['code', 'tenant', 'id', 'memo'])
     expect(rows[0].get('input').element.disabled).toBe(false)
     expect(rows[1].get('input').element.disabled).toBe(true)
     expect(rows[2].get('input').element.disabled).toBe(false)
+    expect(rows[3].get('input').element.disabled).toBe(false)
     await wrapper.get('[data-testid="selected-select-all"]').trigger('click')
     expect(rows[0].get('input').element.checked).toBe(true)
     expect(rows[1].get('input').element.checked).toBe(false)
     expect(rows[2].get('input').element.checked).toBe(true)
+    expect(rows[3].get('input').element.checked).toBe(true)
     await wrapper.get('[data-testid="move-fields-left"]').trigger('click')
     expect(selectedNames(wrapper)).toEqual(['tenant'])
     wrapper.unmount()
@@ -1407,10 +1577,10 @@ describe('ReplayDatabaseComparisonEditor', () => {
     expect(wrapper.emitted('save')).toBeUndefined()
     expect(wrapper.get('[data-testid="registration-metadata-error"]').text()).toContain('索引元数据不可用')
     expect(wrapper.get('[data-testid="comparison-key-select"]').element.value).toBe('acct_uq')
-    expect(selectedNames(wrapper)).toEqual(['code', 'tenant'])
+    expect(selectedNames(wrapper)).toEqual(['id', 'code', 'tenant'])
     await wrapper.get('[data-testid="retry-registration-metadata"]').trigger('click')
     await flushPromises()
-    expect(wrapper.emitted('save')[0][0]).toMatchObject({ comparisonKeyName: 'acct_uq', fieldNames: ['code', 'tenant'] })
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ comparisonKeyName: 'acct_uq', fieldNames: ['id', 'code', 'tenant'] })
     wrapper.unmount()
   })
 

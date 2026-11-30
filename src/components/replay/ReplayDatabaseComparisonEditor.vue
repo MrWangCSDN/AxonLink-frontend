@@ -135,16 +135,30 @@
           </div>
         </section>
 
-        <section ref="scopeBlockRef" class="editor-block scope-block" tabindex="-1">
-          <div class="block-heading"><strong>3. 比对范围</strong><span>可选；不配置则全表比对</span></div>
-          <ReplayDatabaseComparisonScopeEditor
-            v-model="whereCondition"
-            v-model:compare-limit="compareLimit"
-            :columns="allColumns"
-            :primary-key-columns="comparisonKeyColumnNames"
-            :disabled="isFieldMaintenanceDisabled"
-            :errors="scopeBackendErrors"
-          />
+        <section v-if="selectedTable" class="editor-block scope-block">
+          <div class="block-heading">
+            <strong>3. 比对参数</strong>
+            <button v-if="!isTableMissingCleanup" type="button" class="custom-sql-filter-button"
+              data-testid="use-custom-sql-filter" :disabled="!canConvertToCustomSql" @click="convertToCustomSql">使用自定义 SQL 过滤</button>
+          </div>
+          <div v-if="legacyWhere" class="legacy-where" data-testid="legacy-where-preview">
+            <strong>历史过滤条件（只读）</strong>
+            <span v-if="!isTableMissingCleanup">保存时保留原条件。需要修改过滤时，请点击「使用自定义 SQL 过滤」。</span>
+            <pre>{{ legacyWherePreview }}</pre>
+          </div>
+          <div class="comparison-parameter">
+            <label for="compare-limit">比对条数</label>
+            <input ref="compareLimitInputRef" id="compare-limit" data-testid="compare-limit" type="number"
+              min="1" max="10000000" step="1" :value="compareLimit ?? ''" placeholder="不限"
+              :disabled="isFieldMaintenanceDisabled" :aria-invalid="Boolean(compareLimitError)"
+              aria-describedby="compare-limit-help" @input="compareLimit = $event.target.value === '' ? null : Number($event.target.value)" />
+            <span id="compare-limit-help">1–10000000 的整数，留空不限。设置后按所选索引字段顺序截取。</span>
+          </div>
+          <p v-if="compareLimitError" class="registration-error" role="alert">{{ compareLimitError }}</p>
+          <p v-if="legacyWhereError && columnsLoaded" class="registration-error" role="alert">{{ legacyWhereError }}</p>
+          <p v-if="scopeBackendErrors.length" class="registration-error" role="alert">
+            {{ scopeBackendErrors.join('；') }}
+          </p>
           <div v-if="orderingPrimaryKeyWarning" class="missing-fields-warning ordering-primary-key-warning" data-testid="ordering-primary-key-warning">
             <strong>排序主键已变更</strong>
             <span>原顺序：{{ orderingPrimaryKeyWarning.saved.join('、') }}</span>
@@ -153,22 +167,24 @@
           </div>
         </section>
 
-        <section v-if="selectedTable" class="editor-block sample-limit-block">
+        <section v-if="selectedTable" class="editor-block comparison-parameter">
           <label for="editor-sample-mode">样本数</label>
-          <select id="editor-sample-mode" v-model="sampleLimitMode" data-testid="editor-sample-mode"
-            :disabled="!canConfigureSampleLimit || isFieldMaintenanceDisabled" aria-describedby="editor-sample-help">
+          <select id="editor-sample-mode" :value="effectiveSampleMode" data-testid="editor-sample-mode"
+            :disabled="!canConfigureSampleLimit || isFieldMaintenanceDisabled" aria-describedby="editor-sample-help"
+            @change="sampleLimitMode = $event.target.value">
             <option value="LIMITED">指定数量</option><option value="ALL">全量</option>
           </select>
-          <input v-show="sampleLimitMode === 'LIMITED'" ref="sampleLimitInputRef" id="editor-sample-limit" v-model.number="sampleLimit" data-testid="editor-sample-limit"
-            aria-label="指定样本数"
+          <input v-show="effectiveSampleMode === 'LIMITED'" ref="sampleLimitInputRef" id="editor-sample-limit" data-testid="editor-sample-limit"
+            aria-label="指定样本数" :value="effectiveSampleQuantity"
             type="number" min="0" max="10000" step="1"
-            :disabled="sampleLimitMode === 'ALL' || !canConfigureSampleLimit || isFieldMaintenanceDisabled"
-            :aria-invalid="Boolean(sampleLimitError)" aria-describedby="editor-sample-help" />
-          <span id="editor-sample-help">指定数量为 0–10000 条，默认 100 条；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。{{ canConfigureSampleLimit ? '' : '仅有配置权限的人员可修改。' }}</span>
+            :disabled="effectiveSampleMode === 'ALL' || !canConfigureSampleLimit || isFieldMaintenanceDisabled"
+            :aria-invalid="Boolean(sampleLimitError)" aria-describedby="editor-sample-help"
+            @input="sampleLimit = $event.target.value === '' ? '' : Number($event.target.value)" />
+          <span id="editor-sample-help">指定数量为 0–10000 条，默认 100 条；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。{{ samplePermissionHelp }}</span>
           <p v-if="sampleLimitError" class="registration-error" role="alert">{{ sampleLimitError }}</p>
         </section>
 
-        <section v-if="selectedTable" class="editor-block sample-limit-block">
+        <section v-if="selectedTable" class="editor-block comparison-parameter">
           <label for="editor-max-partition-num">最大hash分区数</label>
           <input ref="maxPartitionNumInputRef" id="editor-max-partition-num" v-model.number="maxPartitionNum" data-testid="editor-max-partition-num"
             type="number" min="1" max="256" step="1" :disabled="isFieldMaintenanceDisabled"
@@ -213,8 +229,8 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Database } from 'lucide-vue-next'
 import { loadBaseColumns, searchBaseTables, searchTechnologyOwners } from '../../api/replayDatabaseComparison.js'
-import ReplayDatabaseComparisonScopeEditor from './ReplayDatabaseComparisonScopeEditor.vue'
-import { normalizeConditionTree, validateScopeDraft } from './replayDatabaseComparisonScope.js'
+import { buildScopePreview, validateScopeDraft } from './replayDatabaseComparisonScope.js'
+import { hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
 
 const props = defineProps({
   registrations: { type: Array, default: () => [] },
@@ -229,15 +245,17 @@ const props = defineProps({
   canConfigureSampleLimit: { type: Boolean, default: false },
   createAdditionalConfiguration: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'save', 'delete', 'edit-custom-sql'])
+const emit = defineEmits(['close', 'save', 'delete', 'edit-custom-sql', 'change-table'])
 
+const DEFAULT_SAMPLE_LIMIT = 100
+const DEFAULT_PARTITION_NUM = 1
 const domains = ['存款组', '贷款组', '公共组', '结算组', '平台组']
 const tableKeywordInput = ref('')
 const tableSearchExecuted = ref(false)
 const selectedTable = ref(null)
 const additionalConfiguration = ref(props.createAdditionalConfiguration)
 const configurationName = ref(props.initialRegistration?.configurationName || '默认配置')
-const partitionNum = ref(props.initialRegistration?.partitionNum ?? 1)
+const partitionNum = ref(DEFAULT_PARTITION_NUM)
 const allColumns = ref([])
 const columnsLoaded = ref(false)
 const keyOptions = ref([])
@@ -271,21 +289,30 @@ const showRequiredErrors = ref(false)
 const domainInputRef = ref(null)
 const groupOwnerInputRef = ref(null)
 const fieldsBlockRef = ref(null)
-const scopeBlockRef = ref(null)
+const compareLimitInputRef = ref(null)
 const sampleLimitInputRef = ref(null)
 const maxPartitionNumInputRef = ref(null)
 const reconciledPrimaryKeySignature = ref('')
-const whereCondition = ref(null)
+const legacyWhere = ref(null)
 const compareLimit = ref(null)
-const sampleLimit = ref(100)
+const sampleLimit = ref(DEFAULT_SAMPLE_LIMIT)
 const sampleLimitMode = ref('LIMITED')
 const maxPartitionNum = ref(64)
 const maxPartitionNumError = computed(() =>
   !Number.isInteger(maxPartitionNum.value) || maxPartitionNum.value < 1 || maxPartitionNum.value > 256
     ? '最大hash分区数必须为 1 至 256 的整数' : '')
-const sampleLimitError = computed(() => props.canConfigureSampleLimit
-  && sampleLimitMode.value !== 'ALL'
-  && (!Number.isInteger(sampleLimit.value) || sampleLimit.value < 0 || sampleLimit.value > 10000)
+const useCopyDefaults = computed(() => additionalConfiguration.value && !props.canConfigureSampleLimit)
+const effectiveSampleMode = computed(() => useCopyDefaults.value ? 'LIMITED' : sampleLimitMode.value)
+const effectiveSampleQuantity = computed(() => useCopyDefaults.value ? DEFAULT_SAMPLE_LIMIT : sampleLimit.value)
+const effectiveSampleLimit = computed(() => effectiveSampleMode.value === 'ALL' ? -1 : effectiveSampleQuantity.value)
+const effectivePartitionNum = computed(() => useCopyDefaults.value ? DEFAULT_PARTITION_NUM : partitionNum.value)
+const samplePermissionHelp = computed(() => {
+  if (props.canConfigureSampleLimit) return ''
+  return useCopyDefaults.value ? '此副本使用默认样本数 100 条。' : '仅有配置权限的人员可修改。'
+})
+const hasInvalidSampleLimit = computed(() => effectiveSampleMode.value !== 'ALL'
+  && (!Number.isInteger(effectiveSampleQuantity.value) || effectiveSampleQuantity.value < 0 || effectiveSampleQuantity.value > 10000))
+const sampleLimitError = computed(() => props.canConfigureSampleLimit && hasInvalidSampleLimit.value
   ? '样本数必须为 0 至 10000 的整数' : '')
 const orderingPrimaryKeyWarning = computed(() => {
   const validation = selectedTable.value?.metadataValidation
@@ -313,13 +340,26 @@ const isDeleteMode = computed(() => isEditing.value && columnsLoaded.value && se
 const isDeleteAction = computed(() => isTableMissingCleanup.value || isDeleteMode.value)
 const missingSelectedColumns = computed(() => selectedColumns.value.filter(column => column.missingInBase))
 const hasMissingSelectedColumns = computed(() => missingSelectedColumns.value.length > 0)
-const comparisonKeyColumnNames = computed(() => comparisonKey.value?.columnNames || [])
-const scopeBackendErrors = computed(() => props.saveError?.type === 'SCOPE_INVALID'
-  ? props.saveError.errors || []
-  : [])
-const scopeDraftErrors = computed(() => validateScopeDraft(
-  whereCondition.value, compareLimit.value, allColumns.value,
-))
+const legacyWhereError = computed(() => {
+  if (!legacyWhere.value) return ''
+  const condition = legacyWhere.value.condition
+  if (!Array.isArray(condition?.groups) || !condition.groups.every(group => Array.isArray(group?.conditions))) {
+    return '历史过滤条件不完整，请检查登记详情。'
+  }
+  const errors = validateScopeDraft(condition, null, allColumns.value, { allowBlankText: true })
+  return errors.map(error => error.reason).join('；')
+})
+const legacyWherePreview = computed(() => {
+  const { condition, sql } = legacyWhere.value
+  if (sql) return sql
+  if (!condition) return '未取得原过滤条件'
+  return legacyWhereError.value ? JSON.stringify(condition, null, 2) : buildScopePreview(condition, allColumns.value)
+})
+const compareLimitError = computed(() => validateScopeDraft(null, compareLimit.value)[0]?.reason || '')
+const scopeBackendErrors = computed(() => {
+  if (props.saveError?.type !== 'SCOPE_INVALID') return []
+  return props.saveError.errors?.length ? props.saveError.errors.map(error => error.reason) : [props.saveError.message]
+})
 const canSubmit = computed(() => {
   if (props.saving || !selectedTable.value || metadataLoading.value) return false
   if (additionalConfiguration.value && isTableMissingCleanup.value) return false
@@ -330,8 +370,15 @@ const canSubmit = computed(() => {
   if (isPrimaryKeyMissing.value || keySelectionError.value || !comparisonKey.value) return false
   if (isDeleteMode.value) return true
   if (hasMissingSelectedColumns.value) return false
-  if (scopeDraftErrors.value.length || sampleLimitError.value || maxPartitionNumError.value) return false
+  if (legacyWhereError.value || compareLimitError.value || sampleLimitError.value || maxPartitionNumError.value) return false
   return selectedColumns.value.length > 0
+})
+const canConvertToCustomSql = computed(() => {
+  if (!selectedTable.value || isFieldMaintenanceDisabled.value || metadataError.value || isDeleteAction.value) return false
+  if (keySelectionError.value || !comparisonKey.value || hasMissingSelectedColumns.value || !selectedColumns.value.length) return false
+  if (configurationName.value.trim().length > 200 || compareLimitError.value || hasInvalidSampleLimit.value || maxPartitionNumError.value) return false
+  if (!Number.isInteger(effectivePartitionNum.value) || effectivePartitionNum.value < 1 || effectivePartitionNum.value > 256) return false
+  return comparisonKey.value.columnNames.every(name => selectedColumns.value.some(column => column.columnName === name))
 })
 const saveBlockers = computed(() => {
   if (!selectedTable.value || isTableMissingCleanup.value) return []
@@ -341,7 +388,7 @@ const saveBlockers = computed(() => {
   const blockers = []
   if (hasMissingSelectedColumns.value) blockers.push({ key: 'fields', label: '移除母库已删除字段' })
   if (!selectedColumns.value.length) blockers.push({ key: 'fields', label: '选择比对字段' })
-  if (scopeDraftErrors.value.length) blockers.push({ key: 'scope', label: '补全或修正比对范围' })
+  if (compareLimitError.value) blockers.push({ key: 'compareLimit', label: '修正比对条数' })
   if (sampleLimitError.value) blockers.push({ key: 'sample', label: '修正样本数' })
   if (maxPartitionNumError.value) blockers.push({ key: 'maxPartition', label: '修正最大hash分区数' })
   return blockers
@@ -354,7 +401,7 @@ const goToSaveBlocker = async () => {
   if (!blocker) return
   showRequiredErrors.value = !isFieldMaintenanceDisabled.value
   await nextTick()
-  const target = { fields: fieldsBlockRef.value, domain: domainInputRef.value, owner: groupOwnerInputRef.value, scope: scopeBlockRef.value, sample: sampleLimitInputRef.value, maxPartition: maxPartitionNumInputRef.value }[blocker.key]
+  const target = { fields: fieldsBlockRef.value, domain: domainInputRef.value, owner: groupOwnerInputRef.value, compareLimit: compareLimitInputRef.value, sample: sampleLimitInputRef.value, maxPartition: maxPartitionNumInputRef.value }[blocker.key]
   target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   target?.focus?.({ preventScroll: true })
 }
@@ -520,12 +567,6 @@ const applyMetadata = metadata => {
   columnsLoaded.value = true
 }
 const includeComparisonKeyColumns = () => {
-  if (comparisonKey.value?.indexType === 'UNIQUE_INDEX') {
-    const keyNames = new Set(comparisonKey.value.columnNames.map(name => name.toLocaleLowerCase()))
-    selectedColumns.value = selectedColumns.value.filter(column => (
-      !column.primaryKey || keyNames.has(column.columnName.toLocaleLowerCase())
-    ))
-  }
   const selectedNames = new Set(selectedColumns.value.map(column => column.columnName))
   const currentByName = new Map(allColumns.value.map(column => [column.columnName, column]))
   for (const name of comparisonKey.value?.columnNames || []) {
@@ -539,9 +580,11 @@ const selectComparisonKey = indexName => {
   if (!selected) return
   const previousNames = new Set((comparisonKey.value?.columnNames || []).map(name => name.toLocaleLowerCase()))
   const nextNames = new Set(selected.columnNames.map(name => name.toLocaleLowerCase()))
-  selectedColumns.value = selectedColumns.value.filter(column => (
-    !previousNames.has(column.columnName.toLocaleLowerCase()) || nextNames.has(column.columnName.toLocaleLowerCase())
-  ))
+  selectedColumns.value = selectedColumns.value.filter(column => {
+    const name = column.columnName.toLocaleLowerCase()
+    const isReplacedColumn = previousNames.has(name) || (selected.indexType === 'UNIQUE_INDEX' && column.primaryKey)
+    return !isReplacedColumn || nextNames.has(name)
+  })
   selectedSelection.value = selectedSelection.value.filter(name => !previousNames.has(name.toLocaleLowerCase()))
   comparisonKey.value = { ...selected, columnNames: [...selected.columnNames] }
   includeComparisonKeyColumns()
@@ -579,6 +622,7 @@ const resetFieldOrderFeedback = () => {
 }
 
 const selectTable = (table, createAdditional = props.createAdditionalConfiguration) => {
+  emit('change-table')
   additionalConfiguration.value = createAdditional
   const requestId = ++columnLoadRequestId
   selectedTable.value = table
@@ -587,6 +631,8 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
   selectedColumns.value = []
   keyOptions.value = []
   comparisonKey.value = null
+  legacyWhere.value = null
+  compareLimit.value = null
   metadataError.value = ''
   retryMetadata.value = null
   const matchesSelection = registration => registration?.id != null && registration.id === table.registrationId
@@ -597,6 +643,11 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
   const localRegistration = initialRegistration || props.registrations.find(matchesSelection)
   const applyRegistration = registration => {
     if (requestId !== columnLoadRequestId) return
+    const hasHistoricalFilter = registration && !registration.customSql && hasLegacyWhere(registration)
+    if (additionalConfiguration.value && hasHistoricalFilter) {
+      emit('edit-custom-sql', registration, true)
+      return
+    }
     if (registration?.customSql) {
       if (additionalConfiguration.value && !props.initialRegistration) registration = null
       else {
@@ -644,13 +695,15 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
     form.groupOwnerUsername = registration?.groupOwnerUsername || registration?.groupOwnerEmpNo || ''
     form.groupOwnerName = registration?.groupOwnerName || registration?.groupOwner || ''
     form.groupOwnerDisplay = registration?.groupOwner || registration?.groupOwnerName || ''
-    whereCondition.value = normalizeConditionTree(registration?.whereCondition)
+    legacyWhere.value = hasHistoricalFilter
+      ? { condition: registration.whereCondition ?? null, sql: registration.whereSql ?? null }
+      : null
     compareLimit.value = registration?.compareLimit ?? null
     sampleLimitMode.value = registration?.sampleLimit === -1 ? 'ALL' : 'LIMITED'
-    sampleLimit.value = registration?.sampleLimit === -1 ? 100 : registration?.sampleLimit ?? 100
+    sampleLimit.value = registration?.sampleLimit === -1 ? DEFAULT_SAMPLE_LIMIT : registration?.sampleLimit ?? DEFAULT_SAMPLE_LIMIT
     maxPartitionNum.value = registration?.maxPartitionNum ?? 64
     configurationName.value = registration?.configurationName || '默认配置'
-    partitionNum.value = registration?.partitionNum ?? 1
+    partitionNum.value = registration?.partitionNum ?? DEFAULT_PARTITION_NUM
     groupOwnerOptions.value = []
     groupOwnerError.value = ''
     showRequiredErrors.value = false
@@ -776,6 +829,37 @@ const selectGroupOwner = user => {
   groupOwnerError.value = ''
 }
 
+const convertToCustomSql = () => {
+  if (!canConvertToCustomSql.value) return
+  const { tableName, tableComment, comparisonCode, registrationId, registrationVersion } = selectedTable.value
+  const retainsIdentity = isEditing.value || isReregister.value
+  const code = retainsIdentity ? comparisonCode || tableName : tableName
+  emit('edit-custom-sql', {
+    id: retainsIdentity ? registrationId : null,
+    version: retainsIdentity ? registrationVersion : null,
+    deleted: isReregister.value,
+    tableName: code,
+    comparisonCode: code,
+    sourceTableName: tableName,
+    tableComment,
+    configurationName: configurationName.value.trim() || '默认配置',
+    fields: selectedColumns.value.map((column, index) => ({
+      ...column,
+      name: column.columnName,
+      comment: column.columnComment,
+      comparisonOrder: index + 1,
+    })),
+    comparisonKey: { ...comparisonKey.value, columnNames: [...comparisonKey.value.columnNames] },
+    whereCondition: legacyWhere.value?.condition ?? null,
+    whereConditionConfigured: Boolean(legacyWhere.value),
+    whereSql: legacyWhere.value?.sql ?? null,
+    compareLimit: compareLimit.value,
+    sampleLimit: effectiveSampleLimit.value,
+    partitionNum: effectivePartitionNum.value,
+    maxPartitionNum: maxPartitionNum.value,
+  }, additionalConfiguration.value, allColumns.value)
+}
+
 const submitRegistration = () => {
   if (!canSubmit.value) return
   if (isDeleteAction.value) {
@@ -825,11 +909,11 @@ const submitRegistration = () => {
     domain: form.domain,
     groupOwnerUsername: form.groupOwnerUsername,
     groupOwnerName: form.groupOwnerName,
-    whereCondition: normalizeConditionTree(whereCondition.value),
+    whereCondition: legacyWhere.value?.condition ?? null,
     compareLimit: compareLimit.value,
     maxPartitionNum: maxPartitionNum.value,
-    ...(props.canConfigureSampleLimit ? { sampleLimit: sampleLimitMode.value === 'ALL' ? -1 : sampleLimit.value,
-      ...(additionalConfiguration.value ? { partitionNum: partitionNum.value } : {}) } : {}),
+    ...(props.canConfigureSampleLimit ? { sampleLimit: effectiveSampleLimit.value,
+      ...(additionalConfiguration.value ? { partitionNum: effectivePartitionNum.value } : {}) } : {}),
     })
   }
   const requestId = ++columnLoadRequestId
@@ -846,6 +930,7 @@ const confirmDelete = () => emit('delete', {
 })
 
 const resetSelectedTable = () => {
+  emit('change-table')
   columnLoadRequestId += 1
   selectedTable.value = null
   additionalConfiguration.value = false
@@ -860,7 +945,7 @@ const resetSelectedTable = () => {
   availableSelection.value = []
   selectedSelection.value = []
   selectedFieldKeyword.value = ''
-  whereCondition.value = null
+  legacyWhere.value = null
   compareLimit.value = null
   reconciledPrimaryKeySignature.value = ''
   keyOptions.value = []
@@ -893,11 +978,15 @@ if (props.initialRegistration) {
 .comparison-key-picker { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 12px; }
 .comparison-key-picker select { min-width: 0; flex: 1; padding: 7px 8px; border: 1px solid #cbd6de; border-radius: 4px; background: #fff; }
 .comparison-key-marker { padding: 2px 5px; border-radius: 8px; color: #176f74; background: #e3f5f2; font-size: 10px; white-space: nowrap; }
-.sample-limit-block { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.sample-limit-block label { font-weight: 600; }
-.sample-limit-block input, .sample-limit-block select { width: 110px; padding: 7px 10px; border: 1px solid var(--border-color, #d8e2dd); border-radius: 4px; }
-.sample-limit-block input:disabled, .sample-limit-block select:disabled { background: #f2f5f3; color: #64756d; }
-.sample-limit-block span { color: #64756d; font-size: 12px; }
+.comparison-parameter { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.comparison-parameter label { font-weight: 600; }
+.comparison-parameter input, .comparison-parameter select { width: 110px; padding: 7px 10px; border: 1px solid var(--border-color, #d8e2dd); border-radius: 4px; }
+.comparison-parameter input:disabled, .comparison-parameter select:disabled { background: #f2f5f3; color: #64756d; }
+.comparison-parameter span, .legacy-where span { color: #64756d; font-size: 12px; }
+.custom-sql-filter-button { padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-active); background: var(--bg-input); cursor: pointer; }
+.custom-sql-filter-button:disabled { opacity: .5; cursor: not-allowed; }
+.legacy-where { display: grid; gap: 5px; margin-bottom: 12px; font-size: 13px; }
+.legacy-where pre { margin: 0; padding: 8px 10px; border-left: 3px solid var(--text-active); background: var(--bg-domain-hover); overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .comparison-editor-backdrop { position: fixed; inset: 0; z-index: 1800; display: grid; place-items: center; background: rgba(18, 29, 38, .5); }
 .comparison-editor { width: 92vw; height: 96vh; max-height: calc(100vh - 16px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; border-radius: 8px; background: #f4f7f9; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); color: #263442; }
@@ -941,7 +1030,7 @@ if (props.initialRegistration) {
 [data-theme="dark"] .selected-table, [data-theme="dark"] .selection-tools, [data-theme="dark"] .field-panel { background: var(--bg-domain-hover); border-color: var(--border); }
 [data-theme="dark"] .table-result:hover, [data-theme="dark"] .available-field-row:hover, [data-theme="dark"] .selected-preview li:hover { background: var(--bg-domain-hover); }
 [data-theme="dark"] .block-heading strong, [data-theme="dark"] .text-button { color: var(--text-active); }
-[data-theme="dark"] .block-heading, [data-theme="dark"] .block-heading span, [data-theme="dark"] .sample-limit-block span, [data-theme="dark"] .table-result small, [data-theme="dark"] .selected-table small, [data-theme="dark"] .selected-preview small, [data-theme="dark"] .selection-tools span, [data-theme="dark"] .available-field-row small { color: var(--text-muted); }
+[data-theme="dark"] .block-heading, [data-theme="dark"] .block-heading span, [data-theme="dark"] .comparison-parameter span, [data-theme="dark"] .legacy-where span, [data-theme="dark"] .table-result small, [data-theme="dark"] .selected-table small, [data-theme="dark"] .selected-preview small, [data-theme="dark"] .selection-tools span, [data-theme="dark"] .available-field-row small { color: var(--text-muted); }
 [data-theme="dark"] input, [data-theme="dark"] select, [data-theme="dark"] .selected-preview li button, [data-theme="dark"] .selection-tools button, [data-theme="dark"] .field-filters button, [data-theme="dark"] .selection-actions button, [data-theme="dark"] .transfer-actions button, [data-theme="dark"] .editor-footer button:not(.primary):not(.danger) { color: var(--text-primary); background: var(--bg-input); border-color: var(--border); }
 @media (max-width: 900px) { .comparison-editor { width: 96vw; height: 94vh; }.transfer-layout { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 45vh) auto minmax(300px, 45vh); }.transfer-actions { flex-direction: row; }.registration-form { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 600px) { .editor-footer { grid-template-columns: minmax(0, 1fr) auto; }.editor-footer-actions { grid-column: 2; grid-row: 1; }.editor-footer .scroll-down-cue { grid-column: 1 / -1; grid-row: 2; justify-self: center; } }

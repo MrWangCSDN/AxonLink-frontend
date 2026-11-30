@@ -76,7 +76,7 @@ const expectedValueCount = operator => {
   return 1
 }
 
-export function validateScopeDraft(tree, compareLimit, columns = []) {
+export function validateScopeDraft(tree, compareLimit, columns = [], { allowBlankText = false } = {}) {
   const normalized = normalizeConditionTree(tree)
   const byName = new Map(columns.map(column => [column.columnName.toLowerCase(), column]))
   const errors = []
@@ -93,7 +93,8 @@ export function validateScopeDraft(tree, compareLimit, columns = []) {
       }
       const expected = expectedValueCount(condition.operator)
       const validCount = expected < 0 ? condition.values.length > 0 : condition.values.length === expected
-      if (!validCount || (expected !== 0 && condition.values.some(value => !String(value).trim()))) {
+      const permitsBlank = allowBlankText && column && typeFamily(column.dataType) === 'text'
+      if (!validCount || (expected !== 0 && !permitsBlank && condition.values.some(value => !String(value).trim()))) {
         errors.push({ path, reason: condition.operator === 'BETWEEN'
           ? 'BETWEEN 必须填写两个条件值'
           : condition.operator === 'IN' ? 'IN 至少填写一个条件值' : '请填写完整条件值' })

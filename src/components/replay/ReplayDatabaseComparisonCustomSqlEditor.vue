@@ -2,13 +2,13 @@
   <div class="custom-sql-backdrop">
     <section class="custom-sql-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-sql-title" data-testid="custom-sql-dialog">
       <header>
-        <div><h3 id="custom-sql-title">{{ additionalConfiguration ? '新增同表 SQL 配置' : initialRegistration?.deleted ? '重新登记自定义 SQL' : initialRegistration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>两侧共用单表 SELECT，支持计算列和聚合。</p></div>
+        <div><h3 id="custom-sql-title">{{ additionalConfiguration ? '新增同表 SQL 配置' : isReregistering ? '重新登记自定义 SQL' : hasSavedRegistration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>两侧共用单表 SELECT，支持计算列和聚合。</p></div>
         <button type="button" aria-label="关闭自定义 SQL" data-testid="close-custom-sql" :disabled="saving" @click="emit('close')">×</button>
       </header>
       <div class="custom-sql-body">
         <label>配置名称<input v-model="displayName" data-testid="custom-sql-name" maxlength="200" :disabled="saving" placeholder="默认配置" /></label>
-        <label v-if="!initialRegistration" class="additional-configuration"><input v-model="additionalConfiguration" type="checkbox" data-testid="custom-sql-additional" :disabled="saving" />新增同表配置（保留已有登记）</label>
-        <p v-if="initialRegistration && !additionalConfiguration" class="help">固定标识：{{ initialRegistration.comparisonCode || initialRegistration.tableName }}</p>
+        <label v-if="!hasSavedRegistration && !createAdditionalConfiguration" class="additional-configuration"><input v-model="additionalConfiguration" type="checkbox" data-testid="custom-sql-additional" :disabled="saving" />新增同表配置（保留已有登记）</label>
+        <p v-if="hasSavedRegistration && !additionalConfiguration" class="help">固定标识：{{ initialRegistration.comparisonCode || initialRegistration.tableName }}</p>
         <label>SQL<textarea v-model="sql" data-testid="custom-sql-text" rows="10" spellcheck="false" :disabled="saving" placeholder="SELECT id, SUM(amount) AS total_amt FROM account GROUP BY id" /></label>
         <p class="help">使用无 schema 的基础表名，由 BASE 母库校验。外层 WHERE 可用 AND / OR / NOT 组合单层 EXISTS / NOT EXISTS；内层仅限 SELECT 1 或 SELECT *，查询同一 BASE schema 的单张基础表。暂不支持 IN 子查询、FROM 派生表、JOIN、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。计算列需提供唯一英文别名。LIMIT 请通过下方比对条数设置。</p>
         <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || analyzing || saving" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
@@ -27,7 +27,7 @@
               <option v-for="option in keyOptions" :key="option.indexName" :value="option.indexName">{{ option.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引' }} · {{ option.indexName }}（{{ option.columnNames.join(', ') }}）</option>
             </select>
           </label>
-          <p class="help">选择索引后，整组键列自动参与比对。键列的结果字段名须与来源表字段名一致，可使用同名别名。结果键值须非空且唯一，BD 归一化后的组合键 JSON 长度上限为 1000。</p>
+          <p class="help">完整命中主键时默认选主键，也可改选完整唯一索引；普通索引不支持。选择后整组键列自动参与比对。键列的结果字段名须与来源表字段名一致，可使用同名别名。结果键值须非空且唯一，BD 归一化后的组合键 JSON 长度上限为 1000。</p>
           <div class="columns-scroll"><table>
             <thead><tr><th>参与比对</th><th>结果字段</th><th>类型</th><th>结果比对键</th></tr></thead>
             <tbody><tr v-for="column in analysis.resultColumns" :key="column.columnName">
@@ -43,16 +43,16 @@
         <p v-else class="help">请校验并解析当前 SQL，以获取来源表最新主键和唯一索引。结果字段需覆盖至少一个完整索引。</p>
         <div class="limits">
           <label>比对条数<input v-model="compareLimit" type="number" min="1" max="10000000" data-testid="custom-sql-limit" :disabled="saving" placeholder="留空表示全部结果" /></label>
-          <label>样本数<select v-model="sampleLimitMode" data-testid="custom-sql-sample-mode" :disabled="saving || !canConfigurePartitions"><option value="LIMITED">指定数量</option><option value="ALL">全量</option></select></label>
-          <label v-show="sampleLimitMode === 'LIMITED'">指定样本数<input v-model.number="sampleLimit" type="number" min="0" max="10000" step="1" data-testid="custom-sql-sample" :disabled="sampleLimitMode === 'ALL' || saving || !canConfigurePartitions" /></label>
+          <label>样本数<select :value="visibleSampleLimitMode" data-testid="custom-sql-sample-mode" :disabled="saving || !canConfigurePartitions" @change="sampleLimitMode = $event.target.value"><option value="LIMITED">指定数量</option><option value="ALL">全量</option></select></label>
+          <label v-show="visibleSampleLimitMode === 'LIMITED'">指定样本数<input :value="visibleSampleLimit" type="number" min="0" max="10000" step="1" data-testid="custom-sql-sample" :disabled="visibleSampleLimitMode === 'ALL' || saving || !canConfigurePartitions" @input="sampleLimit = $event.target.value === '' ? '' : $event.target.valueAsNumber" /></label>
           <label>最大hash分区数<input v-model.number="maxPartitionNum" type="number" min="1" max="256" step="1" data-testid="custom-sql-max-partition" :disabled="saving" /></label>
-          <label>读取分区数<input v-model.number="partitionNum" type="number" min="1" max="256" data-testid="custom-sql-partition" :disabled="saving || !canConfigurePartitions" /></label>
+          <label>读取分区数<input :value="visiblePartitionNum" type="number" min="1" max="256" data-testid="custom-sql-partition" :disabled="saving || !canConfigurePartitions" @input="partitionNum = $event.target.value === '' ? '' : $event.target.valueAsNumber" /></label>
         </div>
-        <p class="help">比对条数在聚合查询外层按结果键排序后截取。最大hash分区数为 1–256 的整数，默认 64。指定样本数为 0–10000，默认 100；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。样本数与读取分区数由有配置权限的人员修改。</p>
+        <p class="help">比对条数在聚合查询外层按结果键排序后截取。最大hash分区数为 1–256 的整数，默认 64。指定样本数为 0–10000，默认 100；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。<template v-if="useDefaultCreationParameters">无参数配置权限，新增使用默认样本数 {{ DEFAULT_SAMPLE_LIMIT }} 和读取分区数 {{ DEFAULT_PARTITION_NUM }}。</template><template v-else>样本数与读取分区数由有配置权限的人员修改。</template></p>
         <p v-if="validationMessage" class="validation-message" role="status">{{ validationMessage }}</p>
         <div v-if="errorMessage" class="sql-error" data-testid="custom-sql-error" role="alert"><p>{{ errorMessage }}</p><ul v-if="saveError?.data?.errors?.length"><li v-for="(item, index) in saveError.data.errors" :key="index">{{ item.fieldName || item.path || '' }} {{ item.reason }}</li></ul><button v-if="canOpenExistingRegistration" type="button" data-testid="open-existing-custom-sql" :disabled="saving || loadingExisting" @click="emit('open-existing', saveError.data.existingId)">{{ loadingExisting ? '加载中…' : '进入原登记' }}</button></div>
       </div>
-      <footer><button type="button" :disabled="saving" @click="emit('close')">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : initialRegistration?.deleted ? '重新登记' : '保存' }}</button></footer>
+      <footer><button type="button" :disabled="saving" @click="emit('close')">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? '重新登记' : '保存' }}</button></footer>
     </section>
   </div>
 </template>
@@ -61,6 +61,9 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { analyzeCustomSql } from '../../api/replayDatabaseComparison.js'
 import { validateScopeDraft } from './replayDatabaseComparisonScope.js'
+
+const DEFAULT_SAMPLE_LIMIT = 100
+const DEFAULT_PARTITION_NUM = 1
 
 const props = defineProps({
   initialRegistration: { type: Object, default: null },
@@ -74,13 +77,20 @@ const props = defineProps({
 const emit = defineEmits(['close', 'save', 'clear-error', 'open-existing'])
 const initial = props.initialRegistration
 const additionalConfiguration = ref(props.createAdditionalConfiguration)
+const hasSavedRegistration = initial?.id != null
+const isReregistering = computed(() => hasSavedRegistration && initial.deleted && !additionalConfiguration.value)
 const displayName = ref(initial?.configurationName || initial?.displayName || '默认配置')
-const lockedSource = initial?.customSql?.sourceTableName || initial?.sourceTableName || initial?.tableName || ''
-const sql = ref(initial?.customSql?.sql || '')
+const initialSql = initial?.customSql ?? initial?.customSqlDraft
+const lockedSource = initialSql?.sourceTableName || initial?.sourceTableName || initial?.tableName || ''
+const sql = ref(initialSql?.sql ?? '')
 const compareLimit = ref(initial?.compareLimit ?? '')
 const sampleLimitMode = ref(initial?.sampleLimit === -1 ? 'ALL' : 'LIMITED')
-const sampleLimit = ref(initial?.sampleLimit === -1 ? 100 : initial?.sampleLimit ?? 100)
-const partitionNum = ref(initial?.partitionNum ?? 1)
+const sampleLimit = ref(initial?.sampleLimit === -1 ? DEFAULT_SAMPLE_LIMIT : initial?.sampleLimit ?? DEFAULT_SAMPLE_LIMIT)
+const partitionNum = ref(initial?.partitionNum ?? DEFAULT_PARTITION_NUM)
+const useDefaultCreationParameters = computed(() => !props.canConfigurePartitions && (!hasSavedRegistration || additionalConfiguration.value))
+const visibleSampleLimitMode = computed(() => useDefaultCreationParameters.value ? 'LIMITED' : sampleLimitMode.value)
+const visibleSampleLimit = computed(() => useDefaultCreationParameters.value ? DEFAULT_SAMPLE_LIMIT : sampleLimit.value)
+const visiblePartitionNum = computed(() => useDefaultCreationParameters.value ? DEFAULT_PARTITION_NUM : partitionNum.value)
 const maxPartitionNum = ref(initial?.maxPartitionNum ?? 64)
 const analysis = ref(null)
 const registeredTableName = computed(() => analysis.value?.sourceTableName || lockedSource)
@@ -89,10 +99,19 @@ const registeredTableComment = computed(() => analysis.value?.sourceTableComment
   : initial?.tableComment ?? '')
 const selectedNames = ref((initial?.fields || []).map(field => field.columnName || field.name))
 const selectedIndexName = ref('')
-const keyOptions = computed(() => Array.isArray(analysis.value?.keyOptions) ? analysis.value.keyOptions : [])
+const selectedKeySnapshot = ref(null)
+const keyOptions = computed(() => {
+  const options = Array.isArray(analysis.value?.keyOptions) ? analysis.value.keyOptions : []
+  const resultNames = new Set((analysis.value?.resultColumns || []).map(column => column.columnName))
+  return options.filter(option => option && ['PRIMARY_KEY', 'UNIQUE_INDEX'].includes(option.indexType)
+    && Array.isArray(option.columnNames) && option.columnNames.length > 0
+    && option.columnNames.every(name => resultNames.has(name)))
+})
 const keyNames = computed(() => keyOptions.value.find(option => option.indexName === selectedIndexName.value)?.columnNames || [])
 const analyzedInput = ref('')
-let restoreSavedKey = Boolean(initial?.customSql)
+const isConvertedDraft = Boolean(initial?.customSqlDraft && !initial.customSql)
+const convertedKey = isConvertedDraft ? initial.comparisonKey : null
+let restoreSavedKey = Boolean(initial?.customSql || convertedKey)
 const analyzing = ref(false)
 const analysisError = ref('')
 let analysisSequence = 0
@@ -104,7 +123,10 @@ watch(sql, () => {
   analyzedInput.value = ''
   selectedNames.value = []
   selectedIndexName.value = ''
-  restoreSavedKey = false
+  if (!isConvertedDraft) {
+    selectedKeySnapshot.value = null
+    restoreSavedKey = false
+  }
   analysisError.value = ''
   emit('clear-error')
 })
@@ -113,7 +135,7 @@ const validationMessage = computed(() => {
   if (new TextEncoder().encode(sql.value).length > 65535) return 'SQL 的 UTF-8 大小不能超过 65535 字节'
   if (!analysis.value || analyzedInput.value !== sql.value) return '请先校验并解析 SQL'
   if (!Array.isArray(analysis.value.keyOptions)) return '解析响应缺少来源索引信息，请确认服务版本后重新解析'
-  if (!keyOptions.value.length) return '结果字段未覆盖来源表的完整主键或唯一索引，请修改 SQL 后重新解析'
+  if (!keyOptions.value.length) return '结果字段未覆盖来源表的完整主键或唯一索引，普通索引不支持，请修改 SQL 后重新解析'
   if (!selectedIndexName.value) return '请选择来源比对键'
   if (!selectedNames.value.length) return '请选择参与比对的结果字段'
   const scopeError = validateScopeDraft(null, compareLimit.value)[0]
@@ -132,6 +154,7 @@ const analyze = async () => {
   const requestedSql = sql.value
   const request = ++analysisSequence
   const previousFields = [...selectedNames.value]
+  const previousKey = selectedKeySnapshot.value
   selectedIndexName.value = ''
   analysisError.value = ''
   analysis.value = null
@@ -149,15 +172,29 @@ const analyze = async () => {
     const names = result.resultColumns.map(column => column.columnName)
     selectedNames.value = previousFields.length ? previousFields.filter(name => names.includes(name)) : names
     const options = keyOptions.value
-    if (options.length === 1) {
-      selectIndex(options[0].indexName)
+    let preferredKey = null
+    if (previousKey) {
+      preferredKey = options.find(option => option.indexName === previousKey.indexName
+        && option.columnNames.length === previousKey.columnNames.length
+        && option.columnNames.every((name, index) => name === previousKey.columnNames[index]))
+    } else if (restoreSavedKey && convertedKey) {
+      const savedNames = convertedKey.columnNames || []
+      const matches = options.filter(option => (!convertedKey.indexName || option.indexName === convertedKey.indexName)
+        && (!convertedKey.indexType || option.indexType === convertedKey.indexType)
+        && option.columnNames.length === savedNames.length
+        && option.columnNames.every((name, index) => name === savedNames[index]))
+      preferredKey = matches.length === 1 ? matches[0] : null
     } else if (restoreSavedKey) {
       const savedNames = initial.comparisonKey?.columnNames || []
       const matches = options.filter(option => option.columnNames.length === savedNames.length
         && option.columnNames.every(name => savedNames.includes(name)))
-      if (matches.length === 1) selectIndex(matches[0].indexName)
+      preferredKey = matches.find(option => option.indexType === 'PRIMARY_KEY')
+        || (matches.length === 1 ? matches[0] : null)
+    } else {
+      preferredKey = options.find(option => option.indexType === 'PRIMARY_KEY')
+        || (options.length === 1 ? options[0] : null)
     }
-    if (options.length) restoreSavedKey = false
+    if (preferredKey) selectIndex(preferredKey.indexName)
   } catch (error) {
     if (request === analysisSequence) analysisError.value = error?.message || 'SQL 解析失败，请修正后重试'
   } finally {
@@ -169,7 +206,10 @@ const toggleField = (name, selected) => {
   selectedNames.value = selected ? [...selectedNames.value, name] : selectedNames.value.filter(value => value !== name)
 }
 const selectIndex = indexName => {
+  const option = keyOptions.value.find(key => key.indexName === indexName)
+  if (!option) return
   selectedIndexName.value = indexName
+  selectedKeySnapshot.value = { indexName, columnNames: [...option.columnNames] }
   for (const name of keyNames.value) {
     if (!selectedNames.value.includes(name)) selectedNames.value.push(name)
   }
@@ -183,7 +223,7 @@ const moveField = (index, offset) => {
 const save = () => {
   if (!canSave.value) return
   emit('save', {
-    ...(initial && !additionalConfiguration.value ? { id: initial.id, version: initial.version } : {}),
+    ...(hasSavedRegistration && !additionalConfiguration.value ? { id: initial.id, version: initial.version } : {}),
     displayName: displayName.value.trim() || '默认配置',
     ...(additionalConfiguration.value ? { createAdditionalConfiguration: true } : {}),
     sourceTableName: lockedSource || analysis.value.sourceTableName,

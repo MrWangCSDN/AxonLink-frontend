@@ -57,4 +57,6 @@ Files: 新增 `src/components/replay/replayDatabaseComparisonSqlDraft.js` 与 sp
 
 ## Verification result
 
-2026-11-30: all 41 frontend test files passed (934 tests); production build passed; diff check passed. Independent review rechecked all five reported compatibility findings as addressed, including 24 targeted regressions. Real Vue/demo-data smoke verified no editable WHERE, preserved SQL projection/filter/key/parameters, parse-before-save and cancellation. Offline guide passed 45 browser checks. Wiki design is published in https://github.com/MrWangCSDN/obsidian-vault/pull/20; no backend migration or BD protocol changes.
+2026-11-30: all 41 frontend test files passed (935 tests); production build passed; diff check passed. Independent review rechecked all five reported compatibility findings as addressed, including 24 targeted regressions. Real Vue/demo-data smoke verified no editable WHERE, preserved SQL projection/filter/key/parameters, parse-before-save and cancellation. Offline guide passed 45 browser checks. Wiki design is published in https://github.com/MrWangCSDN/obsidian-vault/pull/20; no backend migration or BD protocol changes.
+
+The final deleted-record copy regression also passes: an empty-field deleted ordinary record with historical WHERE first reloads metadata for field selection, then creates an additional SQL configuration with a fresh identity. It cannot create a new ordinary WHERE copy. Independent scoped review and both re-registration regressions pass.

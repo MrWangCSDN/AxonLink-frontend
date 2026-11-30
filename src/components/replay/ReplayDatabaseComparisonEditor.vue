@@ -143,7 +143,7 @@
           </div>
           <div v-if="legacyWhere" class="legacy-where" data-testid="legacy-where-preview">
             <strong>历史过滤条件（只读）</strong>
-            <span v-if="!isTableMissingCleanup">保存时保留原条件。需要修改过滤时，请点击「使用自定义 SQL 过滤」。</span>
+            <span v-if="!isTableMissingCleanup && !copyRequiresCustomSql">保存时保留原条件。需要修改过滤时，请点击「使用自定义 SQL 过滤」。</span>
             <pre>{{ legacyWherePreview }}</pre>
           </div>
           <div class="comparison-parameter">
@@ -340,6 +340,7 @@ const isDeleteMode = computed(() => isEditing.value && columnsLoaded.value && se
 const isDeleteAction = computed(() => isTableMissingCleanup.value || isDeleteMode.value)
 const missingSelectedColumns = computed(() => selectedColumns.value.filter(column => column.missingInBase))
 const hasMissingSelectedColumns = computed(() => missingSelectedColumns.value.length > 0)
+const copyRequiresCustomSql = computed(() => additionalConfiguration.value && Boolean(legacyWhere.value))
 const legacyWhereError = computed(() => {
   if (!legacyWhere.value) return ''
   const condition = legacyWhere.value.condition
@@ -362,7 +363,7 @@ const scopeBackendErrors = computed(() => {
 })
 const canSubmit = computed(() => {
   if (props.saving || !selectedTable.value || metadataLoading.value) return false
-  if (additionalConfiguration.value && isTableMissingCleanup.value) return false
+  if (copyRequiresCustomSql.value || (additionalConfiguration.value && isTableMissingCleanup.value)) return false
   if (configurationName.value.trim().length > 200) return false
   if (metadataError.value && !columnsLoaded.value) return false
   if (isTableMissingCleanup.value) return true
@@ -385,6 +386,7 @@ const saveBlockers = computed(() => {
   if (isPrimaryKeyMissing.value) return [{ key: 'fields', label: '该表没有主键或唯一索引，请联系 DBA 创建可用索引', standalone: true }]
   if (isDeleteMode.value) return []
   if (keySelectionError.value) return [{ key: 'fields', label: keySelectionError.value, standalone: true }]
+  if (copyRequiresCustomSql.value) return [{ key: 'fields', label: '选择比对字段后，使用自定义 SQL 过滤创建同表配置。', standalone: true }]
   const blockers = []
   if (hasMissingSelectedColumns.value) blockers.push({ key: 'fields', label: '移除母库已删除字段' })
   if (!selectedColumns.value.length) blockers.push({ key: 'fields', label: '选择比对字段' })
@@ -644,7 +646,7 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
   const applyRegistration = registration => {
     if (requestId !== columnLoadRequestId) return
     const hasHistoricalFilter = registration && !registration.customSql && hasLegacyWhere(registration)
-    if (additionalConfiguration.value && hasHistoricalFilter) {
+    if (additionalConfiguration.value && hasHistoricalFilter && registration.fields?.length) {
       emit('edit-custom-sql', registration, true)
       return
     }

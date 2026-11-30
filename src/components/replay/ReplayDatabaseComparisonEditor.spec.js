@@ -196,6 +196,41 @@ describe('ReplayDatabaseComparisonEditor', () => {
     expect(wrapper.emitted('save')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('lets users select fields before copying a deleted filtered configuration to SQL', async () => {
+    const whereCondition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [{ columnName: 'amount', operator: 'GT', values: ['0'] }] }] }
+    const registration = { id: 41, version: 3, tableName: 'acct_1', sourceTableName: 'acct', deleted: true, fields: [], whereCondition }
+    const columns = [{ columnName: 'id', primaryKey: true }, { columnName: 'memo' }, { columnName: 'amount', dataType: 'DECIMAL' }]
+    const comparisonKey = { indexName: 'acct_pkey', indexType: 'PRIMARY_KEY', columnNames: ['id'] }
+    const loadColumns = vi.fn().mockResolvedValue(columns)
+    const wrapper = mount(ReplayDatabaseComparisonEditor, { props: {
+      loadRegistration: () => Promise.resolve(registration), loadColumns, loadKeys: () => [comparisonKey],
+      searchTables: () => [{ tableName: 'acct', registrationStatus: 'DELETED', registrationId: 41 }],
+    } })
+    await waitForTableSearch(wrapper, 'acct')
+    await wrapper.get('[data-testid="new-table-configuration"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('edit-custom-sql')).toBeUndefined()
+    expect(loadColumns).toHaveBeenCalledWith('acct')
+    expect(selectedNames(wrapper)).toEqual(['id'])
+    expect(wrapper.get('[data-testid="legacy-where-preview"]').text()).toContain('amount > 0')
+    expect(wrapper.get('[data-testid="registration-save-hint"]').text()).toContain('使用自定义 SQL 过滤')
+    await wrapper.get('[data-testid="available-field-memo"]').setValue(true)
+    await wrapper.get('[data-testid="move-fields-right"]').trigger('click')
+
+    const save = wrapper.get('[data-testid="submit-registration"]')
+    expect(save.element.disabled).toBe(true)
+    await save.trigger('click')
+    expect(wrapper.emitted('save')).toBeUndefined()
+    await wrapper.get('[data-testid="use-custom-sql-filter"]').trigger('click')
+    const [draft, additional, allColumns] = wrapper.emitted('edit-custom-sql')[0]
+    expect(draft).toMatchObject({ id: null, version: null, deleted: false, sourceTableName: 'acct',
+      whereCondition, comparisonKey, fields: [{ name: 'id', comparisonOrder: 1 }, { name: 'memo', comparisonOrder: 2 }] })
+    expect(additional).toBe(true)
+    expect(allColumns).toEqual(columns)
+    wrapper.unmount()
+  })
   beforeEach(() => {
     comparisonApi.searchTechnologyOwners.mockReset().mockResolvedValue([])
     comparisonApi.loadBaseColumns.mockReset().mockImplementation(metadataColumns)
@@ -924,10 +959,11 @@ describe('ReplayDatabaseComparisonEditor', () => {
       tableName: 'acct_master', tableComment: '账户主表', registrationStatus: 'DELETED',
       registrationId: 77, registrationVersion: 4,
     }])
+    const whereCondition = { connector: 'AND', groups: [{ connector: 'AND', conditions: [{ columnName: 'acct_no', operator: 'EQ', values: ['ABC'] }] }] }
     const loadRegistration = vi.fn().mockResolvedValue({
       id: 77, version: 4, tableName: 'acct_master', domain: '存款组',
       groupOwnerUsername: '101', groupOwnerName: '赵经理', partitionNum: 16, sampleLimit: 0,
-      fields: [{ name: 'legacy_field', comment: '历史字段' }],
+      fields: [{ name: 'legacy_field', comment: '历史字段' }], whereCondition,
     })
     const loadColumns = vi.fn().mockResolvedValue([{
       columnName: 'acct_no', columnComment: '账号', primaryKey: true, ordinalPosition: 1,
@@ -952,7 +988,7 @@ describe('ReplayDatabaseComparisonEditor', () => {
     await wrapper.get('[data-testid="submit-registration"]').trigger('click')
     await Promise.resolve()
     expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
-      mode: 'reregister', id: 77, version: 4, fieldNames: ['acct_no'], sampleLimit: 0,
+      mode: 'reregister', id: 77, version: 4, fieldNames: ['acct_no'], sampleLimit: 0, whereCondition,
     })
   })
 

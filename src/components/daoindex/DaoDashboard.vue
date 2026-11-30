@@ -35,15 +35,11 @@
         {{ errorMsg }}
         <button class="dii-retry-btn" @click="doLoad">重试</button>
       </div>
-      <div v-else-if="!latestTask" class="dii-state">
-        当前环境（{{ env }}）下还没有跑过批量巡检，请到「巡检任务」页手动触发一次。
-      </div>
-
       <template v-else>
         <!-- 2x2 网格布局：宽屏左右两块，窄屏自动堆叠 -->
         <div class="dii-grid-2col">
           <!-- 第一块：按领域聚合（巡检数 / EXPLAIN 报错 / LLM 整改）多系列分组柱状图 -->
-          <section class="dii-panel">
+          <section v-if="latestTask" class="dii-panel">
             <div class="dii-panel-head">
               <div>
                 <h3 class="dii-panel-title">最新 SQL 任务分析（按领域）</h3>
@@ -66,7 +62,7 @@
 
           <!-- 第二块：整改分布（按领域）→ 横向堆叠条
                v7：报错 + 全表扫描(POOR)需整改 + 白名单，口径与 SQL 维度分析一致（不再过滤"AI判无需整改"） -->
-          <section class="dii-panel">
+          <section v-if="latestTask" class="dii-panel">
             <div class="dii-panel-head">
               <div>
                 <h3 class="dii-panel-title">整改分布（按领域）</h3>
@@ -87,10 +83,10 @@
 
           <!-- 第三块：7 天评级趋势 → 四档堆叠柱 + 领域单选切换
                组件自带面板/标题/图例/tab，直接传后端 trend7d 明细行即可 -->
-          <DiiDashboardTrendChart :items="trend7d" />
+          <DiiDashboardTrendChart v-if="latestTask" :items="trend7d" />
 
           <!-- 第四块：7 天巡检任务执行时长 → 饼图（看每天耗时占比） -->
-          <section class="dii-panel">
+          <section v-if="latestTask" class="dii-panel">
             <div class="dii-panel-head">
               <div>
                 <h3 class="dii-panel-title">近 7 天巡检任务执行时长</h3>

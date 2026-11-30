@@ -11,8 +11,15 @@
       @update:env="env = $event"
       @goto="handleGoto"
     />
+    <SlowSqlAiReport
+      v-if="currentPage === 'dii-sqls'"
+      :initial-filter="reportFilter"
+      @open-history="openHistory"
+      @open-ledger="openLedger"
+      @back-to-slow="emit('navigate-page', 'dii-slow-sql')"
+    />
     <DaoSqlList
-      v-show="currentPage === 'dii-sqls'"
+      v-if="currentPage === 'dii-inspection-sqls'"
       :env="env"
       :filter="sqlListFilter"
       @update:env="env = $event"
@@ -52,6 +59,7 @@
       v-show="currentPage === 'dii-slow-sql'"
       :env="env"
       :filter="slowListFilter"
+      @open-ai-report="openAiReport"
       @update:env="env = $event"
       @clear-todo-filter="slowListFilter = {}"
     />
@@ -72,6 +80,7 @@ import DaoSqlList from './DaoSqlList.vue'
 import DaoTaskList from './DaoTaskList.vue'
 import DaoErDiagram from './DaoErDiagram.vue'
 import DaoSlowSqlList from './DaoSlowSqlList.vue'
+import SlowSqlAiReport from './SlowSqlAiReport.vue'
 import DaoTaskDetail from './DaoTaskDetail.vue'
 
 const props = defineProps({
@@ -89,6 +98,26 @@ const sqlListFilter = ref({})
 const sqlWhitelistFilter = ref({})
 // 慢SQL 列表筛选（铃铛「慢SQL待办」跳来时 = 我的待审）
 const slowListFilter = ref({})
+const reportFilter = ref({})
+
+function openAiReport(filter) {
+  reportFilter.value = filter
+  emit('navigate-page', 'dii-sqls')
+}
+
+function openLedger(target) {
+  slowListFilter.value = { target }
+  emit('navigate-page', 'dii-slow-sql')
+}
+
+watch(() => props.currentPage, (page, previous) => {
+  if (previous === 'dii-sqls' && page !== previous) reportFilter.value = {}
+})
+
+function openHistory() {
+  sqlListFilter.value = {}
+  emit('navigate-page', 'dii-inspection-sqls')
+}
 
 // 详情页"覆盖"状态（简单栈，不做 Router）
 // { type: 'task-detail', id }
@@ -106,7 +135,7 @@ function handleGotoSqlsFromTask(payload) {
   if (!payload?.taskId) return
   sqlListFilter.value = { taskId: payload.taskId, taskNo: payload.taskNo }
   overlay.value = null
-  emit('navigate-page', 'dii-sqls')
+  emit('navigate-page', 'dii-inspection-sqls')
 }
 
 /**
@@ -145,7 +174,7 @@ function handleGoto(payload) {
   if (payload.target === 'sqls') {
     sqlListFilter.value = payload.filter || {}
     overlay.value = null
-    emit('navigate-page', 'dii-sqls')
+    emit('navigate-page', 'dii-inspection-sqls')
     return
   }
   if (payload.target === 'tasks') {

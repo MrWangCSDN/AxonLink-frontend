@@ -19,13 +19,13 @@ export const DII_PAGES = [
   {
     key: 'dii-sqls',
     label: 'AI-SQL分析',
-    desc: '逐条 SQL 详情',
+    desc: '慢 SQL 轮次分析与周报',
     color: '#228BE6',
   },
   {
     key: 'dii-tasks',
-    label: '巡检任务',
-    desc: '批量巡检进度',
+    label: '历史巡检任务',
+    desc: '按任务查看历史巡检结果',
     color: '#12B886',
   },
   // v4：dii-table-advice（TABLE 维度分析）已下线

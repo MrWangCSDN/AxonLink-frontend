@@ -1,7 +1,12 @@
 <template>
   <div class="slow-wrap">
     <!-- 顶部工具条：常用外露（搜索/轮次/状态合一），低频进「更多筛选」面板 -->
-    <div class="slow-toolbar">
+    <div v-if="target" class="slow-todo-banner">
+      <span>报告对应台账 · {{ target.round }} · {{ target.serviceName || '未记录服务名' }} · 输入 v{{ target.expectedSourceVersion }}</span>
+      <button class="slow-link" @click="emit('open-ai-report', target)">返回分析版本 #{{ target.runId }}</button>
+      <button class="slow-link" @click="clearTodo">退出单条定位</button>
+    </div>
+    <div v-else class="slow-toolbar">
       <div class="slow-tb-left">
         <input v-model="keyword" class="slow-input" style="flex:1;min-width:200px" placeholder="搜索 抽象SQL / 微服务 / 来源文件" @keyup.enter="page = 0; reload()" />
         <select v-model="roundSel" class="slow-select" @change="page = 0; reload()">
@@ -22,6 +27,7 @@
         <button class="slow-btn" :class="{ active: showMoreFilter }" @click="showMoreFilter = !showMoreFilter">更多筛选</button>
       </div>
       <div class="slow-tb-right">
+        <button class="slow-btn" :disabled="!roundSel" @click="emit('open-ai-report', { round: roundSel })">本轮 AI 分析</button>
         <button class="slow-btn" @click="openImport">导入 Excel/CSV</button>
         <button class="slow-btn" @click="openFilterCfg">采集过滤</button>
         <button class="slow-btn" @click="doExport">导出 Excel</button>
@@ -29,7 +35,7 @@
     </div>
 
     <!-- 更多筛选面板：领域 / 类型 / 发起人 / 当前审批人 -->
-    <div v-if="showMoreFilter" class="slow-morefilter">
+    <div v-if="!target && showMoreFilter" class="slow-morefilter">
       <select v-model="domain" class="slow-select">
         <option value="">全部领域</option>
         <option v-for="d in domains" :key="d" :value="d">{{ d }}</option>
@@ -50,7 +56,7 @@
     </div>
 
     <!-- 已生效筛选 chips + 总数 -->
-    <div class="slow-kpi">
+    <div v-if="!target" class="slow-kpi">
       <span v-for="c in activeChips" :key="c.key" class="slow-chip">
         {{ c.label }}<button class="slow-chip-x" @click="removeChip(c.key)">×</button>
       </span>
@@ -61,7 +67,7 @@
     <div class="slow-table-scroll">
     <div v-if="loading" class="slow-state">加载中…</div>
     <div v-else-if="errorMsg" class="slow-state slow-err">{{ errorMsg }}</div>
-    <div v-else-if="items.length === 0" class="slow-state">暂无数据，请先「导入 Excel/CSV」。</div>
+    <div v-else-if="items.length === 0" class="slow-state">{{ target ? '该输入版本下没有对应的台账记录。可返回分析版本查看原始快照。' : '暂无数据，请先「导入 Excel/CSV」。' }}</div>
     <table v-else class="slow-table">
       <thead>
         <tr>
@@ -85,6 +91,8 @@
           <td class="num">{{ it.exec_count }}</td>
           <td class="round-cell">
             <span class="round-badge">{{ it.round }}</span>
+            <button v-if="!target" class="slow-link" @click="emit('open-ai-report', { round: it.round, serviceName: it.service_name ?? '', abstractHash: it.abstract_hash })">查看 AI 建议</button>
+            <span v-if="target && it.low_frequency" class="round-badge">低频 · 单条定位可见</span>
             <span v-if="repeatCount(it)" class="round-badge repeat" :title="it.repeat_rounds">重复 ×{{ repeatCount(it) }}</span>
           </td>
           <td>
@@ -101,7 +109,8 @@
             <div v-if="it.current_approver" class="who-sub">待审：{{ personLabel(it.current_approver, it.current_approver_name) }}</div>
           </td>
           <td>
-            <div class="act-wrap">
+            <span v-if="target">只读定位</span>
+            <div v-else class="act-wrap">
               <button v-if="primaryAction(it)" class="slow-act-btn primary" @click="primaryAction(it).fn(it)">{{ primaryAction(it).label }}</button>
               <button v-if="menuActions(it).length" class="act-more" @click.stop="toggleActMenu(it, $event)">⋯</button>
             </div>
@@ -112,7 +121,7 @@
     </div>
 
     <!-- 分页（服务端分页；v3 加每页条数。导出不受分页影响=筛选后全量） -->
-    <div class="slow-pager" v-if="total > 0">
+    <div class="slow-pager" v-if="!target && total > 0">
       <button class="slow-btn" :disabled="page === 0" @click="page--; reload()">上一页</button>
       <span>{{ page + 1 }} / {{ Math.max(1, Math.ceil(total / pageSize)) }}</span>
       <button class="slow-btn" :disabled="(page + 1) * pageSize >= total" @click="page++; reload()">下一页</button>
@@ -310,7 +319,8 @@ const props = defineProps({
   env: { type: String, default: 'uat' },
   filter: { type: Object, default: () => ({}) },   // { myApprovalTodo } —— 铃铛慢SQL待办跳来
 })
-const emit = defineEmits(['update:env', 'clear-todo-filter'])
+const emit = defineEmits(['update:env', 'clear-todo-filter', 'open-ai-report'])
+const target = computed(() => props.filter?.target)
 
 const items = ref([]); const total = ref(0); const loading = ref(false); const errorMsg = ref('')
 const keyword = ref(''); const domain = ref(''); const bizType = ref('')
@@ -358,11 +368,17 @@ function removeChip(key) {
 const currentUser = ref('')
 const l1Approvers = ref([]); const l2Approvers = ref([])
 
+let requestId = 0
 async function reload() {
+  const id = ++requestId
   loading.value = true; errorMsg.value = ''
   journeyCache.clear()   // 数据可能变了（打标/导入/审批），处理路径缓存作废
   try {
-    const data = await listSlowSql({
+    const match = target.value
+    const data = await listSlowSql(match ? {
+      round: match.round, serviceName: match.serviceName, abstractHash: match.abstractHash,
+      expectedSourceVersion: match.expectedSourceVersion,
+    } : {
       keyword: keyword.value, domain: domain.value, bizType: bizType.value,
       ...statusParams(),
       initiator: initiator.value || undefined,
@@ -372,15 +388,20 @@ async function reload() {
       approverUser: props.filter?.myApprovalTodo ? (currentUser.value || undefined) : undefined,
       limit: pageSize.value, offset: page.value * pageSize.value,
     })
+    if (id !== requestId) return
     items.value = data.items || []; total.value = data.total || 0
   } catch (e) {
-    errorMsg.value = e?.message || String(e)
+    if (id !== requestId) return
+    items.value = []; total.value = 0
+    errorMsg.value = target.value && (e?.status === 409 || e?.code === 409)
+      ? '该轮次已重新导入，当前台账与所选分析版本不同。请返回报告查看原始快照。'
+      : e?.message || String(e)
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
   // 防御钳位：筛选把结果缩小后当前页可能越界（如停在第2页而总数只够1页），
   // 自动回到最后一个有效页重查，杜绝「共N条却显示暂无数据」
-  if (!errorMsg.value && page.value > 0 && items.value.length === 0 && total.value > 0) {
+  if (!target.value && !errorMsg.value && page.value > 0 && items.value.length === 0 && total.value > 0) {
     page.value = Math.max(0, Math.ceil(total.value / pageSize.value) - 1)
     return reload()
   }
@@ -388,7 +409,10 @@ async function reload() {
 // 清除「我的待审」过滤（通知父级重置 filter）
 function clearTodo() { emit('clear-todo-filter') }
 // filter 变化（铃铛跳来 / 清除）→ 重新加载（组件 v-show 常驻不会重挂载）
-watch(() => props.filter, () => { page.value = 0; reload() }, { deep: true })
+watch(() => props.filter, (next, old) => {
+  if (next?.myApprovalTodo || old?.myApprovalTodo) page.value = 0
+  reload()
+}, { deep: true })
 
 onMounted(() => { document.addEventListener('click', closeActMenu) })
 onBeforeUnmount(() => { document.removeEventListener('click', closeActMenu) })

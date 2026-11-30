@@ -579,8 +579,14 @@ export async function importSlowSql(file, env, token, round) {
 
 /** 慢SQL聚合列表 { total, items } */
 export function listSlowSql(params = {}) {
-  const qs = toQuery(params)
+  const qs = toQuery(params, ['serviceName'])
   return request(`${PREFIX}/slow-sql${qs}`)
+}
+
+/** 按轮次、报告周或分析版本分页读取慢 SQL 目标及对应的 Agent 诊断。 */
+export function getSlowSqlAiReport(params = {}) {
+  // 缺失服务名是合法的导入值。精确定位该行时空串与未传筛选的含义不同。
+  return request(`${PREFIX}/slow-sql/ai/report${toQuery(params, ['serviceName'])}`)
 }
 
 /** 慢SQL领域下拉（中文领域） */
@@ -695,9 +701,9 @@ export function getSlowSqlOptimizeHistory(serviceName, abstractHash) {
 
 /* ───────────── 工具：把对象变成 ?a=1&b=2 ───────────── */
 
-function toQuery(params) {
+function toQuery(params, allowEmpty = []) {
   const entries = Object.entries(params || {})
-    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .filter(([k, v]) => v !== undefined && v !== null && (v !== '' || allowEmpty.includes(k)))
   if (!entries.length) return ''
   const qs = entries
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)

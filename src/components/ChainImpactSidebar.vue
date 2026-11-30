@@ -577,12 +577,10 @@ const impactMenu = [
 const DII_MENU_ACCENT = '#0b70db'
 const diiMenu = [
   { key: 'dii-dashboard',       label: '概览仪表盘',     desc: '总览 · 评级分布' },
-  { key: 'dii-tasks',           label: '巡检任务',       desc: '批量巡检进度' },
-  // V16+：SQL 池独立子页下线——导入入口合并到AI-SQL分析页头部
-  // v4（2026-06-12）：SQL 维度分析改名「AI-SQL分析」；TABLE 维度分析下线；
-  //                  慢SQL维度分析挂到AI-SQL分析子菜单下（child=缩进子项）
-  { key: 'dii-sqls',            label: 'AI-SQL分析',   desc: '逐条 SQL · 含池导入' },
+  { key: 'dii-sqls',            label: 'AI-SQL分析',   desc: '慢 SQL 轮次分析与周报' },
   { key: 'dii-slow-sql',        label: '慢SQL维度分析',  desc: '慢SQL导入·轮次·白名单', child: true },
+  { key: 'dii-tasks',           label: '历史巡检任务',    desc: '按任务查看历史巡检结果' },
+  { key: 'dii-inspection-sqls', label: '巡检 SQL 记录', desc: '历史结果 · SQL 池导入 · 单条分析', child: true },
   { key: 'dii-sql-whitelist',   label: 'SQL 白名单列表', desc: '申请中/已通过' },
   { key: 'dii-er',              label: 'ER 图',          desc: '表关系推断' },
 ]
@@ -624,6 +622,7 @@ const IconShieldCheck = iconLucide(
 const diiIconMap = {
   'dii-dashboard':      IconGauge,
   'dii-sqls':           IconList,
+  'dii-inspection-sqls': IconList,
   'dii-sql-whitelist':  IconShieldCheck,
   'dii-tasks':          IconClipboard,
   'dii-er':             IconEr,

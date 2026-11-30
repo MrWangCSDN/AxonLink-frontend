@@ -1,22 +1,19 @@
 <template>
   <div class="dii-page">
-    <!-- 顶部 sticky 区：面包屑 + 标题 + env/状态过滤 + 触发按钮 -->
+    <!-- 历史任务按环境和状态查询 -->
     <div class="dii-sticky">
       <div class="dii-breadcrumb">
         <span class="dii-bc-home">SQL 巡检</span>
         <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
           <path d="M5 3.5L8.5 7L5 10.5" stroke="#C5CBD7" stroke-width="1.5" stroke-linecap="round"/>
         </svg>
-        <span class="dii-bc-current">巡检任务</span>
+        <span class="dii-bc-current">历史巡检任务</span>
       </div>
 
       <div class="dii-header">
-        <h2 class="dii-title">巡检任务</h2>
+        <h2 class="dii-title">历史巡检任务</h2>
         <div class="dii-header-right">
           <DiiEnvSwitcher :model-value="env" @update:model-value="$emit('update:env', $event)" />
-          <button class="dii-trigger-btn" @click="triggerOpen = true">
-            <span class="dii-trigger-icon">+</span> 触发任务
-          </button>
         </div>
       </div>
 
@@ -117,19 +114,12 @@
       </div>
     </div>
 
-    <!-- 触发弹窗 -->
-    <DiiTaskTriggerModal
-      v-model:open="triggerOpen"
-      :env="env"
-      @triggered="onTriggered"
-    />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
 import DiiEnvSwitcher from './widgets/DiiEnvSwitcher.vue'
-import DiiTaskTriggerModal from './widgets/DiiTaskTriggerModal.vue'
 import { listDiiTasks } from '../../api/daoIndex.js'
 import { useSerialPolling } from '../../composables/useSerialPolling.js'
 
@@ -146,7 +136,6 @@ const errorMsg = ref('')
 const page = ref(1)
 const pageSize = ref(20)
 const statusFilter = ref('')
-const triggerOpen = ref(false)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 
@@ -206,11 +195,6 @@ function goPage(p) {
   if (p < 1 || p > totalPages.value || p === page.value) return
   page.value = p
   refreshPage()
-}
-function onTriggered() {
-  // 触发成功，立即刷一次列表（新任务出现在第一行 RUNNING）
-  if (page.value === 1) refresh()
-  else goPage(1)
 }
 function onViewSqls(row) {
   emit('goto-sqls', { taskId: row.id, taskNo: row.task_no })
@@ -305,21 +289,6 @@ watch(() => props.env, onFilterChange)
 }
 .dii-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary, #14171c); }
 .dii-header-right { display: flex; gap: 10px; align-items: center; }
-
-.dii-trigger-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 14px;
-  background: var(--text-link, #2563eb);
-  color: #fff;
-  border: none;
-  border-radius: 4px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.dii-trigger-btn:hover { background: var(--text-link-hover, #1d4ed8); }
-.dii-trigger-icon { font-size: 16px; line-height: 1; }
 
 .dii-filter-row { display: flex; gap: 8px; align-items: center; }
 .dii-filter-label { font-size: 12.5px; color: var(--text-secondary, #5a6172); }

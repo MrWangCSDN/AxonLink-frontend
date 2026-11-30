@@ -9,7 +9,7 @@
             <div class="crumb">
               <span class="crumb-home">SQL 巡检</span>
               <span class="crumb-sep">/</span>
-              <span class="crumb-current">{{ props.whitelistScope === 'wl' ? 'SQL 白名单列表' : 'AI-SQL分析' }}</span>
+              <span class="crumb-current">{{ props.whitelistScope === 'wl' ? 'SQL 白名单列表' : '巡检 SQL 记录' }}</span>
             </div>
             <div v-if="latestTask" class="hero-task">
               <span class="task-pill" :class="`status-${String(latestTask.status||'').toLowerCase()}`">
@@ -197,10 +197,10 @@
         <button class="btn btn-secondary" @click="doReload">重试</button>
       </div>
 
-      <div v-else-if="!loading && !latestTask" class="state-block">
+      <div v-else-if="!loading && !latestTask && !rawItems.length" class="state-block">
         <DiiEmptyState
-          title="当前环境下还没有巡检任务"
-          :desc="`环境 ${env.toUpperCase()} 的 dii_analysis_task 表为空，请先在『巡检任务』页触发一次批量分析`"
+          title="当前环境没有可显示的巡检或 SQL 池记录"
+          desc="慢 SQL 按轮次产生的诊断请在「AI-SQL分析」中查看。"
         />
       </div>
 
@@ -501,7 +501,7 @@
                     v-if="props.whitelistScope !== 'wl'"
                     class="btn btn-primary btn-ai-lead"
                     :disabled="isRowRunning(it.id)"
-                    @click.stop="rerunLlm(it.id)"
+                    @click.stop="rerunLlm(it.id, it.source)"
                   >
                     <Loader2 v-if="isRowRunning(it.id)" :size="14" :stroke-width="2" class="btn-ico is-spin" />
                     <AiBrandIcon v-else class="btn-ai-lead-ico" />
@@ -1033,7 +1033,6 @@ async function doLoad() {
       task = await getLatestDiiTask(props.env)
     }
     latestTask.value = task
-    if (!task) return
 
     // 列表分页拉全量；kpis computed 会随 rawItems 增长实时更新
     const batchSize = 500
@@ -1061,7 +1060,7 @@ async function doLoad() {
 
     while (offset < maxItems) {
       const res = await listDiiItemIssues({
-        env: props.env, taskId: task.id, limit: batchSize, offset,
+        env: props.env, taskId: task?.id, poolOnly: task ? undefined : true, limit: batchSize, offset,
         ...wlParams,
       })
       const batch = Array.isArray(res) ? res : (res?.items || [])

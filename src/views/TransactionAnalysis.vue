@@ -353,7 +353,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, reactive, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import AppHeader from '../components/AppHeader.vue'
 import { useSerialPolling } from '../composables/useSerialPolling.js'
 import ChainImpactSidebar from '../components/ChainImpactSidebar.vue'
@@ -367,7 +367,7 @@ import ReplayConfigPage from '../components/replay/ReplayConfigPage.vue'
 import ReplayDatabaseComparisonPage from '../components/replay/ReplayDatabaseComparisonPage.vue'
 import ReplayDatabaseIssuePage from '../components/replay/ReplayDatabaseIssuePage.vue'
 import CodeDashboard from '../components/code-dashboard/CodeDashboard.vue'
-import DatabaseComparisonDemoPage from '../components/feature-demos/DatabaseComparisonDemoPage.vue'
+const DatabaseComparisonDemoPage = defineAsyncComponent(() => import('../components/feature-demos/DatabaseComparisonDemoPage.vue'))
 import {
   getAllTables,
   getAllComponents,

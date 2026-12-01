@@ -20,7 +20,15 @@ describe('DatabaseComparisonDemoPage', () => {
   it('embeds the packaged report in the content region and finishes loading only for the report document', async () => {
     const wrapper = mount(DatabaseComparisonDemoPage)
 
-    expect(wrapper.get('[data-testid="demo-frame"]').attributes('src')).toBe('/feature-demos/database-comparison.html?embedded=1')
+    const frame = wrapper.get('[data-testid="demo-frame"]')
+    // A separate document request can be rejected by intranet authentication or frame headers.
+    expect(frame.attributes('src')).toBeUndefined()
+    const html = frame.attributes('srcdoc') || ''
+    expect(html.includes('data-embedded="true"')).toBe(true)
+    expect(html.includes('<base href="about:srcdoc">')).toBe(true)
+    expect(html.includes('data-axon-demo="database-comparison"')).toBe(true)
+    expect(html.includes('data-guide-images="real-frontend"')).toBe(true)
+    expect(html.includes('data:image/png;base64,')).toBe(true)
     expect(wrapper.get('[data-testid="demo-frame"]').attributes('title')).toBe('数据库比对功能演示')
     expect(wrapper.get('[role="status"]').text()).toContain('加载')
     await loadDocument(wrapper, true)
@@ -39,7 +47,8 @@ describe('DatabaseComparisonDemoPage', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.get('[role="status"]').text()).toContain('加载')
     expect(wrapper.get('[data-testid="demo-frame"]').element).not.toBe(firstFrame.element)
-    expect(wrapper.get('[data-testid="demo-frame"]').attributes('src')).toContain('embedded=1')
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('src')).toBeUndefined()
+    expect((wrapper.get('[data-testid="demo-frame"]').attributes('srcdoc') || '').includes('data-embedded="true"')).toBe(true)
     await loadDocument(wrapper, true)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.find('[role="status"]').exists()).toBe(false)

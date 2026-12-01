@@ -13,7 +13,7 @@
         ref="frame"
         class="demo-frame"
         data-testid="demo-frame"
-        :src="frameUrl"
+        :srcdoc="frameDocument"
         title="数据库比对功能演示"
         :aria-hidden="loadState !== 'ready'"
         :tabindex="loadState === 'ready' ? 0 : -1"
@@ -30,13 +30,19 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
+import reportHtml from '../../../public/feature-demos/database-comparison.html?raw'
 
 const emit = defineEmits(['toggleNavigation'])
 const frame = ref(null)
 const attempt = ref(0)
 const loadState = ref('loading')
-const frameUrl = computed(() => `${import.meta.env.BASE_URL}feature-demos/database-comparison.html?embedded=1${attempt.value ? `&retry=${attempt.value}` : ''}`)
+// Keep the report in this lazy-loaded module: intranet document requests may require
+// a different session or receive DENY headers even when the application loads.
+// The base also keeps fragment links inside the report instead of navigating the SPA.
+const frameDocument = reportHtml
+  .replace(/<html\b/i, '<html data-embedded="true"')
+  .replace(/<head\b[^>]*>/i, '$&<base href="about:srcdoc">')
 
 const onFrameLoad = event => {
   if (event.target !== frame.value) return

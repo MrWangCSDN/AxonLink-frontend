@@ -1,0 +1,73 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+import DatabaseComparisonDemoPage from './DatabaseComparisonDemoPage.vue'
+
+enableAutoUnmount(afterEach)
+
+const loadDocument = async (wrapper, isReport, demo = 'database-comparison') => {
+  const frame = wrapper.get('[data-testid="demo-frame"]')
+  const content = document.implementation.createHTMLDocument('演示')
+  if (isReport) {
+    content.body.dataset.guideImages = 'real-frontend'
+    if (demo) content.body.dataset.axonDemo = demo
+  }
+  Object.defineProperty(frame.element, 'contentDocument', { configurable: true, value: content })
+  await frame.trigger('load')
+  return frame
+}
+
+describe('DatabaseComparisonDemoPage', () => {
+  it('embeds the packaged report in the content region and finishes loading only for the report document', async () => {
+    const wrapper = mount(DatabaseComparisonDemoPage)
+
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('src')).toBe('/feature-demos/database-comparison.html?embedded=1')
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('title')).toBe('数据库比对功能演示')
+    expect(wrapper.get('[role="status"]').text()).toContain('加载')
+    await loadDocument(wrapper, true)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('aria-hidden')).toBe('false')
+  })
+
+  it('shows an actionable failure instead of treating an SPA fallback as the report, and retries in place', async () => {
+    const wrapper = mount(DatabaseComparisonDemoPage)
+    const firstFrame = await loadDocument(wrapper, false)
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('未能加载')
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('aria-hidden')).toBe('true')
+    await wrapper.get('[data-testid="demo-retry"]').trigger('click')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toContain('加载')
+    expect(wrapper.get('[data-testid="demo-frame"]').element).not.toBe(firstFrame.element)
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('src')).toContain('embedded=1')
+    await loadDocument(wrapper, true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it.each(['other-demo', ''])('rejects a different report even if it uses real frontend screenshots (%s)', async demo => {
+    const wrapper = mount(DatabaseComparisonDemoPage)
+    await loadDocument(wrapper, true, demo)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="demo-frame"]').attributes('aria-hidden')).toBe('true')
+  })
+
+  it('handles a network failure and ignores an obsolete frame load after retry', async () => {
+    const wrapper = mount(DatabaseComparisonDemoPage)
+    const oldFrame = wrapper.get('[data-testid="demo-frame"]')
+    await oldFrame.trigger('error')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="demo-retry"]').trigger('click')
+    await oldFrame.trigger('load')
+    expect(wrapper.get('[role="status"]').text()).toContain('加载')
+    await loadDocument(wrapper, true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('opens the application navigation through the mobile page control', async () => {
+    const wrapper = mount(DatabaseComparisonDemoPage)
+    await wrapper.get('[data-testid="demo-navigation-toggle"]').trigger('click')
+    expect(wrapper.emitted('toggleNavigation')).toEqual([[]])
+  })
+})

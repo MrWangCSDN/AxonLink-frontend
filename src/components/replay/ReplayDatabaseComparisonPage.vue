@@ -1436,5 +1436,6 @@ td small { margin-top: 4px; color: var(--text-muted); }
 .pager select { width: 66px; height: 31px; padding: 0 7px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-secondary); background: var(--bg-input); }
 .page-actions { display: flex; gap: 6px; }
 .page-actions button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; font-size: 20px; line-height: 1; }
-@media (max-width: 760px) { .page-toolbar { align-items: flex-start; flex-wrap: wrap; padding: 12px 12px 0; } .table-shell { margin: 0 12px; } .pager { padding: 8px 12px; justify-content: space-between; } .nav-button { display: inline-block; } .toolbar-actions { width: 100%; margin-left: 0; } }
+@media (max-width: 768px) { .nav-button { display: inline-block; } }
+@media (max-width: 760px) { .page-toolbar { align-items: flex-start; flex-wrap: wrap; padding: 12px 12px 0; } .table-shell { margin: 0 12px; } .pager { padding: 8px 12px; justify-content: space-between; } .toolbar-actions { width: 100%; margin-left: 0; } }
 </style>

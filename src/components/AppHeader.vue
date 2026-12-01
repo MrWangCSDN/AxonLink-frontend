@@ -1,6 +1,10 @@
 <template>
   <header class="app-header">
     <div class="header-left">
+      <button v-if="showNavigationToggle" class="app-mobile-navigation-toggle" data-testid="app-mobile-navigation-toggle"
+              type="button" aria-label="打开导航" @click="emit('toggleNavigation')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+      </button>
       <div class="logo">
         <!-- 浦发银行 pd 图标（已从原 jpeg 抠出，去掉了 "浦发银行/SPD BANK" 文字）
              图片源：public/spd-bank-logo.png（92×92 正方形白底 PNG） -->
@@ -109,11 +113,12 @@ import { getWhitelistTodoCount } from '../api/daoIndex.js'
 import { useSerialPolling } from '../composables/useSerialPolling.js'
 
 const props = defineProps({
-  isDark: { type: Boolean, default: false }
+  isDark: { type: Boolean, default: false },
+  showNavigationToggle: { type: Boolean, default: false },
 })
 
 // 加 navigate-todo 事件：点击铃铛通知父级跳转到 SQL 巡检页并打开"我的待审"过滤
-const emit = defineEmits(['search', 'toggleTheme', 'navigate-todo', 'navigate-slow-todo'])
+const emit = defineEmits(['search', 'toggleTheme', 'navigate-todo', 'navigate-slow-todo', 'toggleNavigation'])
 
 const router = useRouter()
 
@@ -230,6 +235,9 @@ defineExpose({ setResult })
 </script>
 
 <style scoped>
+.app-mobile-navigation-toggle { display: none; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; flex-shrink: 0; border: 1px solid rgba(140,148,166,.35); border-radius: 6px; background: transparent; color: #e5e7eb; cursor: pointer; }
+[data-theme="light"] .app-mobile-navigation-toggle { color: #334155; border-color: #d9e3dd; }
+
 .app-header {
   height: 56px;
   background: #1B2B4B;
@@ -590,4 +598,16 @@ defineExpose({ setResult })
 
 [data-theme="light"] .user-info:hover { background: #f1f3f5; }
 [data-theme="light"] .username { color: #14171c; }
+@media (max-width: 768px) {
+  .app-mobile-navigation-toggle { display: inline-flex; }
+  .app-header { padding: 0 12px; gap: 8px; }
+  .app-header .header-left { min-width: 0; gap: 8px; flex: 0 0 auto; }
+  .app-header .header-center { min-width: 0; }
+  .app-header .header-right { gap: 8px; flex-shrink: 0; }
+  .app-header .username, .app-header .platform-name, .app-header .search-kbd { display: none; }
+  .app-header .search-box { gap: 5px; padding: 0 8px; }
+  .app-header .search-input { min-width: 0; width: 100%; font-size: 12px; }
+  .app-header .bank-logo { width: 28px; height: 28px; }
+}
+
 </style>

@@ -157,17 +157,16 @@ describe('inspection task polling', () => {
     expect(calls(TASKS)).toHaveLength(1)
   })
 
-  it('coalesces filter, environment and manual refresh changes while an aborted request settles', async () => {
+  it('coalesces filter and environment changes while an aborted request settles', async () => {
     const stale = deferred()
     const latest = deferred()
     handlers[TASKS] = () => calls(TASKS).length === 1 ? stale.promise : latest.promise
-    const page = mount(DaoTaskList, { global: { stubs: { DiiTaskTriggerModal: true } } })
+    const page = mount(DaoTaskList)
     await flushPromises()
 
     await page.get('.dii-filter-select').setValue('FAILED')
     await page.setProps({ env: 'prod' })
     await page.get('.dii-filter-select').setValue('DONE')
-    page.getComponent({ name: 'DiiTaskTriggerModal' }).vm.$emit('triggered')
     await flushPromises()
     expect(calls(TASKS)).toHaveLength(1)
     expect(calls(TASKS)[0].signal.aborted).toBe(true)

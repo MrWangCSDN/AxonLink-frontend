@@ -27,9 +27,13 @@ vi.mock('../api/index.js', () => ({
 }))
 
 const stubs = {
-  AppHeader: { template: '<header />' },
+  AppHeader: {
+    props: ['showNavigationToggle'],
+    emits: ['toggleNavigation'],
+    template: '<header><button v-if="showNavigationToggle" data-testid="app-mobile-navigation-toggle" @click="$emit(\'toggleNavigation\')">导航</button></header>',
+  },
   ChainImpactSidebar: {
-    emits: ['selectDomain', 'selectImpactMode', 'selectDiiPage', 'selectReplayPage', 'selectCodePage'],
+    emits: ['selectDomain', 'selectImpactMode', 'selectDiiPage', 'selectReplayPage', 'selectCodePage', 'selectDemoPage'],
     template: '<aside data-testid="mobile-drawer" />',
   },
   TransactionCard: { template: '<article />' },
@@ -40,6 +44,11 @@ const stubs = {
     template: '<button data-testid="open-mobile-drawer" @click="$emit(\'toggleNavigation\')" />',
   },
   CodeDashboard: { template: '<section />' },
+  DatabaseComparisonDemoPage: {
+    name: 'DatabaseComparisonDemoPage',
+    emits: ['toggleNavigation'],
+    template: '<section data-testid="database-comparison-demo"><button data-testid="open-demo-navigation" @click="$emit(\'toggleNavigation\')">导航</button></section>',
+  },
 }
 
 function mountPage() {
@@ -57,6 +66,7 @@ describe('TransactionAnalysis mobile navigation', () => {
     ['domain selection', 'selectDomain', [{ id: 'loan', name: '贷款领域' }]],
     ['SQL inspection selection', 'selectDiiPage', ['dii-dashboard']],
     ['code dashboard selection', 'selectCodePage', []],
+    ['feature demo selection', 'selectDemoPage', ['demo-database-comparison']],
     ['impact mode selection', 'selectImpactMode', ['table']],
   ])('closes an open replay drawer after %s', async (_label, event, args) => {
     window.location.hash = 'replay-issues'
@@ -72,6 +82,51 @@ describe('TransactionAnalysis mobile navigation', () => {
 
     expect(wrapper.get('[data-testid="mobile-drawer"]').classes()).not.toContain('is-mobile-open')
     expect(wrapper.find('.replay-mobile-backdrop').exists()).toBe(false)
+  })
+})
+
+describe('TransactionAnalysis feature demos', () => {
+  it('makes the demo reachable from the default mobile homepage and after visiting the code dashboard', async () => {
+    window.location.hash = ''
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="app-mobile-navigation-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="mobile-drawer"]').classes()).toContain('is-mobile-open')
+    wrapper.getComponent('[data-testid="mobile-drawer"]').vm.$emit('selectDemoPage', 'demo-database-comparison')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="app-mobile-navigation-toggle"]').exists()).toBe(false)
+    wrapper.getComponent('[data-testid="mobile-drawer"]').vm.$emit('selectCodePage')
+    await flushPromises()
+    await wrapper.get('[data-testid="app-mobile-navigation-toggle"]').trigger('click')
+    expect(wrapper.find('.replay-mobile-backdrop').exists()).toBe(true)
+    wrapper.getComponent('[data-testid="mobile-drawer"]').vm.$emit('selectCodePage')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mobile-drawer"]').classes()).not.toContain('is-mobile-open')
+  })
+
+  it('mounts the report in the right content area on selection and removes it when leaving', async () => {
+    window.location.hash = 'chain'
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="database-comparison-demo"]').exists()).toBe(false)
+    wrapper.getComponent('[data-testid="mobile-drawer"]').vm.$emit('selectDemoPage', 'demo-database-comparison')
+    await flushPromises()
+    expect(wrapper.get('.page-body').find('[data-testid="database-comparison-demo"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="mobile-drawer"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="open-demo-navigation"]').trigger('click')
+    expect(wrapper.get('[data-testid="mobile-drawer"]').classes()).toContain('is-mobile-open')
+    await wrapper.get('.replay-mobile-backdrop').trigger('click')
+    expect(wrapper.get('[data-testid="mobile-drawer"]').classes()).not.toContain('is-mobile-open')
+    wrapper.getComponent('[data-testid="mobile-drawer"]').vm.$emit('selectCodePage')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="database-comparison-demo"]').exists()).toBe(false)
+  })
+
+  it('opens the report through the existing startup hash convention', async () => {
+    window.location.hash = 'demo-database-comparison'
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="database-comparison-demo"]').exists()).toBe(true)
   })
 })
 

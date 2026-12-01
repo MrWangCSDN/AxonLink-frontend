@@ -251,6 +251,39 @@
         </button>
       </div>
       </transition>
+
+      <div class="cis-sep-dashed" role="presentation" />
+
+      <button type="button" class="cis-section-hd" data-testid="demo-section-toggle"
+              :aria-expanded="demoOpen" aria-controls="demo-submenu" @click="demoOpen = !demoOpen">
+        <span v-if="isDemoPage" class="cis-section-hd-bar" :style="barGradient(DEMO_SECTION_ACCENT)" />
+        <span class="cis-section-hd-ico-wrap" :class="{ on: isDemoPage }" :style="{ '--accent': DEMO_SECTION_ACCENT }">
+          <PlaySquare class="cis-section-hd-ico" />
+        </span>
+        <span class="cis-section-hd-label" :class="{ on: isDemoPage }" :style="{ '--accent': DEMO_SECTION_ACCENT }">功能演示</span>
+        <span v-if="isDemoPage" class="cis-pulse-wrap" aria-hidden="true">
+          <span class="cis-pulse-ring" :style="{ '--accent': DEMO_SECTION_ACCENT }" />
+          <span class="cis-pulse-dot" :style="{ '--accent': DEMO_SECTION_ACCENT }" />
+        </span>
+        <IconChevronDown class="cis-section-hd-chev" :class="{ collapsed: !demoOpen }" />
+      </button>
+      <transition name="cis-collapse" @before-enter="onCollapseBeforeEnter" @enter="onCollapseEnter"
+                  @after-enter="onCollapseAfterEnter" @before-leave="onCollapseBeforeLeave" @leave="onCollapseLeave">
+        <div id="demo-submenu" v-show="demoOpen" class="cis-block cis-block-sub" :class="{ 'is-section-on': isDemoPage }">
+          <button v-for="m in demoMenu" :key="m.key" type="button" class="cis-impact"
+                  :class="{ active: currentPage === m.key }" :style="diiRowStyle(m)"
+                  :data-testid="m.key + '-menu'" @click="$emit('selectDemoPage', m.key)">
+            <span v-if="currentPage === m.key" class="cis-impact-bar" :style="impactBarGradient(m.color)" />
+            <span class="cis-impact-ico-wrap" :style="diiIcoWrapStyle(m)">
+              <IconDatabaseLg :style="{ color: diiActive(m) ? '#0b70db' : '#5e6975' }" />
+            </span>
+            <div class="cis-impact-txt">
+              <div class="cis-impact-title" :style="diiTitleStyle(m)">{{ m.label }}</div>
+              <div class="cis-impact-desc" :style="diiDescStyle(m)">{{ m.desc }}</div>
+            </div>
+          </button>
+        </div>
+      </transition>
     </nav>
 
     <footer class="cis-foot">
@@ -302,7 +335,7 @@ const props = defineProps({
   impactMode: { type: String, default: 'table' },
 })
 
-defineEmits(['selectDomain', 'selectImpactMode', 'selectDiiPage', 'selectReplayPage', 'selectCodePage'])
+defineEmits(['selectDomain', 'selectImpactMode', 'selectDiiPage', 'selectReplayPage', 'selectCodePage', 'selectDemoPage'])
 
 // 并行回放分区包含的页面 key（含回放配置管理四个页面）
 const chainOpen = ref(props.currentPage === 'chain')
@@ -310,6 +343,7 @@ const impactOpen = ref(props.currentPage === 'impact')
 const diiOpen = ref((props.currentPage || '').startsWith('dii-'))
 const replayOpen = ref(isReplayPageKey(props.currentPage))
 const codeOpen = ref(props.currentPage === 'code-dashboard')
+const demoOpen = ref(props.currentPage === 'demo-database-comparison')
 
 watch(() => props.currentPage, (currentPage) => {
   if (currentPage === 'chain') chainOpen.value = true
@@ -317,18 +351,21 @@ watch(() => props.currentPage, (currentPage) => {
   if ((currentPage || '').startsWith('dii-')) diiOpen.value = true
   if (isReplayPageKey(currentPage)) replayOpen.value = true
   if (currentPage === 'code-dashboard') codeOpen.value = true
+  if (currentPage === 'demo-database-comparison') demoOpen.value = true
 })
 // 各分区的 accent 统一为 Sourcegraph 蓝；不再每区一个颜色
 const IMPACT_SECTION_ACCENT = '#0b70db'
 const DII_SECTION_ACCENT = '#0b70db'
 const REPLAY_SECTION_ACCENT = '#0b70db'
 const CODE_SECTION_ACCENT = '#0b70db'
+const DEMO_SECTION_ACCENT = '#0b70db'
 
 // 当 currentPage 命中 dii-* 任意页时视为 DAO 模块激活
 const isDiiPage = computed(() => (props.currentPage || '').startsWith('dii-'))
 const isReplayPage = computed(() => isReplayPageKey(props.currentPage))
 // 代码提交分区激活判定
 const isCodePage = computed(() => props.currentPage === 'code-dashboard')
+const isDemoPage = computed(() => props.currentPage === 'demo-database-comparison')
 
 /* ── 子菜单展开/收起动画 hooks ──
    通过 JS 显式设置 height 到 scrollHeight，让 transition 在精确高度间过渡，
@@ -588,6 +625,10 @@ const diiMenu = [
 // ══════════ 代码提交 · 独立分区（与 SQL 巡检 / 影响分析 平级）子页菜单 ══════════
 const codeMenu = [
   { key: 'code-dashboard', label: '代码提交大屏', desc: '工程/作者/领域 占比' },
+]
+
+const demoMenu = [
+  { key: 'demo-database-comparison', label: '数据库比对功能演示', desc: '配置操作与生成校验' },
 ]
 
 const replayMenu = [

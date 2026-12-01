@@ -1,10 +1,11 @@
 <template>
   <div class="page-layout">
-    <AppHeader ref="appHeaderRef" :isDark="isDark"
+    <AppHeader ref="appHeaderRef" :isDark="isDark" :show-navigation-toggle="!hasPageNavigationToggle"
                @search="handleGlobalSearch"
                @toggleTheme="toggleTheme"
                @navigate-todo="onNavigateTodo"
-               @navigate-slow-todo="onNavigateSlowTodo" />
+               @navigate-slow-todo="onNavigateSlowTodo"
+               @toggle-navigation="mobileNavigationOpen = !mobileNavigationOpen" />
 
     <div class="page-body" :class="{ 'is-sidebar-collapsed': desktopSidebarCollapsed }">
       <ChainImpactSidebar
@@ -21,6 +22,7 @@
         @select-dii-page="onSelectDiiPage"
         @select-replay-page="onSelectReplayPage"
         @select-code-page="onSelectCodePage"
+        @select-demo-page="onSelectDemoPage"
       />
       <button
         class="desktop-sidebar-toggle"
@@ -40,7 +42,7 @@
         </svg>
       </button>
       <button
-        v-if="currentPage.startsWith('replay-') && mobileNavigationOpen"
+        v-if="mobileNavigationOpen"
         class="replay-mobile-backdrop"
         type="button"
         aria-label="关闭导航"
@@ -282,6 +284,11 @@
         v-show="currentPage === 'code-dashboard'"
         class="impact-main"
       />
+      <DatabaseComparisonDemoPage
+        v-if="currentPage === 'demo-database-comparison'"
+        class="impact-main"
+        @toggle-navigation="mobileNavigationOpen = !mobileNavigationOpen"
+      />
     </div>
 
     <div
@@ -360,6 +367,7 @@ import ReplayConfigPage from '../components/replay/ReplayConfigPage.vue'
 import ReplayDatabaseComparisonPage from '../components/replay/ReplayDatabaseComparisonPage.vue'
 import ReplayDatabaseIssuePage from '../components/replay/ReplayDatabaseIssuePage.vue'
 import CodeDashboard from '../components/code-dashboard/CodeDashboard.vue'
+import DatabaseComparisonDemoPage from '../components/feature-demos/DatabaseComparisonDemoPage.vue'
 import {
   getAllTables,
   getAllComponents,
@@ -431,6 +439,9 @@ const currentPage = ref(
   (typeof window !== 'undefined' && window.location.hash?.slice(1)) || 'chain',
 )
 const mobileNavigationOpen = ref(false)
+const hasPageNavigationToggle = computed(() => [
+  'replay-issues', 'replay-database-comparison-fields', 'replay-database-issues', 'demo-database-comparison',
+].includes(currentPage.value))
 const desktopSidebarCollapsed = ref(false)
 const impactMode = ref('table')
 const impactSelectedId = ref(null)
@@ -774,8 +785,8 @@ watch(activeDomain, () => {
   loadFirstPage()
 })
 
-watch(currentPage, (page) => {
-  if (!page.startsWith('replay-')) mobileNavigationOpen.value = false
+watch(currentPage, () => {
+  mobileNavigationOpen.value = false
 })
 
 // 防抖：停止输入 300ms 才查一次，避免每敲一个字就发一次（原先每键一查 + 加载丢弃 = 只跑了首字符查询）
@@ -810,6 +821,7 @@ const selectDomain = (domain) => {
 
 const onSelectDomainNav = (domain) => {
   currentPage.value = 'chain'
+  mobileNavigationOpen.value = false
   selectDomain(domain)
 }
 
@@ -817,6 +829,7 @@ const onSelectDomainNav = (domain) => {
 const onSelectDiiPage = (pageKey) => {
   // pageKey ∈ diiMenu 的 key（dii-dashboard / dii-sqls(AI-SQL分析) / dii-slow-sql / dii-sql-whitelist / dii-tasks / dii-er）
   currentPage.value = pageKey
+  mobileNavigationOpen.value = false
 }
 
 const onSelectReplayPage = (pageKey) => {
@@ -827,9 +840,17 @@ const onSelectReplayPage = (pageKey) => {
 // ══════════ 代码提交（独立分区）侧边栏点击 ══════════
 const onSelectCodePage = () => {
   currentPage.value = 'code-dashboard'
+  mobileNavigationOpen.value = false
+}
+
+const onSelectDemoPage = (pageKey) => {
+  if (pageKey !== 'demo-database-comparison') return
+  currentPage.value = pageKey
+  mobileNavigationOpen.value = false
 }
 
 const onSelectImpactMode = async (mode) => {
+  mobileNavigationOpen.value = false
   impactMode.value = mode
   impactSelectedId.value = null
   impactResult.value = null

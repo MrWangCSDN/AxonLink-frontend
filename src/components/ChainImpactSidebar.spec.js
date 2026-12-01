@@ -15,9 +15,9 @@ describe('ChainImpactSidebar', () => {
     } })
 
     const submenus = wrapper.findAll('.cis-block-sub')
-    expect(submenus).toHaveLength(5)
+    expect(submenus).toHaveLength(6)
     expect(submenus.map((submenu) => !submenu.attributes('style')?.includes('display: none'))).toEqual([
-      false, false, false, true, false,
+      false, false, false, true, false, false,
     ])
   })
 
@@ -79,5 +79,25 @@ describe('ChainImpactSidebar', () => {
 
     await wrapper.get('[data-testid="replay-database-comparison-fields-menu"]').trigger('click')
     expect(wrapper.emitted('selectReplayPage')?.at(-1)).toEqual(['replay-database-comparison-fields'])
+  })
+
+  it('adds a peer feature-demo section below code submissions and selects the embedded demo', async () => {
+    const wrapper = mount(ChainImpactSidebar, { props: { domains: [], currentPage: 'chain' } })
+    const headings = wrapper.findAll('.cis-section-hd').map(item => item.text())
+    expect(headings.slice(-2)).toEqual(['代码提交', '功能演示'])
+    const toggle = wrapper.get('[data-testid="demo-section-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    await wrapper.get('[data-testid="demo-database-comparison-menu"]').trigger('click')
+    expect(wrapper.emitted('selectDemoPage')).toEqual([['demo-database-comparison']])
+  })
+
+  it('opens and highlights the demo section for a direct or external page selection', async () => {
+    const wrapper = mount(ChainImpactSidebar, { props: { domains: [], currentPage: 'chain' } })
+    await wrapper.setProps({ currentPage: 'demo-database-comparison' })
+    expect(wrapper.get('[data-testid="demo-section-toggle"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="demo-database-comparison-menu"]').classes()).toContain('active')
+    expect(wrapper.get('[data-testid="demo-database-comparison-menu"]').isVisible()).toBe(true)
   })
 })

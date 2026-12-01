@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCustomSqlDraft } from './replayDatabaseComparisonSqlDraft.js'
+import { createCustomSqlDraft, hasLegacyCompareLimit } from './replayDatabaseComparisonSqlDraft.js'
 
 const registration = {
   id: 21,
@@ -10,6 +10,7 @@ const registration = {
   configurationName: '存款账户',
   fields: [{ name: 'id', comparisonOrder: 2 }, { name: 'amount', comparisonOrder: 1 }],
   comparisonKey: { indexName: 'acct_uq', indexType: 'UNIQUE_INDEX', columnNames: ['amount', 'id'] },
+  orderingPrimaryKeyNames: ['id', 'amount'],
   compareLimit: 1000,
   sampleLimit: 0,
   partitionNum: 8,
@@ -43,16 +44,52 @@ describe('ordinary registration to custom SQL draft', () => {
 
     expect(draft).toEqual({
       ...registration,
+      compareLimit: null,
       fields: [{ name: 'amount', comparisonOrder: 1 }, { name: 'id', comparisonOrder: 2 }],
-      customSqlDraft: { sourceTableName: 'acct', sql: 'SELECT amount, id\nFROM acct' },
+      customSqlDraft: { sourceTableName: 'acct', sql: 'SELECT amount, id\nFROM acct\nORDER BY id, amount\nLIMIT 1000' },
     })
     expect(registration.fields.map(field => field.name)).toEqual(['id', 'amount'])
+    expect(registration.compareLimit).toBe(1000)
+  })
+
+  it('does not introduce ordering or a limit for an unlimited registration', () => {
+    const draft = createCustomSqlDraft({ ...registration, compareLimit: null })
+    expect(draft.customSqlDraft.sql).toBe('SELECT amount, id\nFROM acct')
+    expect(hasLegacyCompareLimit(draft)).toBe(false)
+  })
+
+  it('falls back to the complete saved comparison key when the ordering snapshot is empty', () => {
+    const draft = createCustomSqlDraft({ ...registration, orderingPrimaryKeyNames: [] })
+    expect(draft.customSqlDraft.sql).toBe('SELECT amount, id\nFROM acct\nORDER BY amount, id\nLIMIT 1000')
+  })
+
+  it('retains saved ordering outside the current projection when the column remains in BASE', () => {
+    const draft = createCustomSqlDraft({ ...registration, fields: [{ name: 'amount' }] }, [{ columnName: 'id' }])
+    expect(draft.customSqlDraft.sql).toBe('SELECT amount\nFROM acct\nORDER BY id, amount\nLIMIT 1000')
+  })
+
+  it.each([0, -1, 1.5, 10000001, '5'])('rejects invalid legacy limit %j with a repairable error', compareLimit => {
+    const source = { ...registration, compareLimit }
+    expect(hasLegacyCompareLimit(source)).toBe(true)
+    expect(() => createCustomSqlDraft(source)).toThrow(expect.objectContaining({ code: 'LEGACY_COMPARE_LIMIT_INVALID' }))
+    expect(source.compareLimit).toBe(compareLimit)
+  })
+
+  it.each([
+    { orderingPrimaryKeyNames: null, comparisonKey: null },
+    { orderingPrimaryKeyNames: ['deleted_id'] },
+    { orderingPrimaryKeyNames: ['id; DROP TABLE acct'] },
+    { orderingPrimaryKeyNames: ['id', 'ID'] },
+    { orderingPrimaryKeyNames: 'id' },
+  ])('rejects unsafe or unavailable legacy ordering %j', override => {
+    expect(() => createCustomSqlDraft({ ...registration, ...override }))
+      .toThrow(expect.objectContaining({ code: 'LEGACY_COMPARE_LIMIT_INVALID' }))
   })
 
   it('compiles nested conditions using the types of BASE columns outside the projection', () => {
     const draft = createCustomSqlDraft({ ...registration, whereCondition }, columns)
 
-    expect(draft.customSqlDraft.sql).toBe("SELECT amount, id\nFROM acct\nwhere (owner_name = 'O''Connor' and ratio between 1.25 and 10.8 and active = FALSE) or (posting_date in ('2026-01-01', '2026-11-30') or updated_at >= '2026-11-30 10:11:12')")
+    expect(draft.customSqlDraft.sql).toBe("SELECT amount, id\nFROM acct\nwhere (owner_name = 'O''Connor' and ratio between 1.25 and 10.8 and active = FALSE) or (posting_date in ('2026-01-01', '2026-11-30') or updated_at >= '2026-11-30 10:11:12')" + '\nORDER BY id, amount\nLIMIT 1000')
   })
 
   it('preserves historical text literals containing an empty value, spaces, backslashes, and quotes', () => {
@@ -61,7 +98,7 @@ describe('ordinary registration to custom SQL draft', () => {
     ] }] }
     const draft = createCustomSqlDraft({ ...registration, whereCondition: condition }, columns)
 
-    expect(draft.customSqlDraft.sql).toBe("SELECT amount, id\nFROM acct\nwhere owner_name in ('', '  ', 'C:\\notes\\O''Connor')")
+    expect(draft.customSqlDraft.sql).toBe("SELECT amount, id\nFROM acct\nwhere owner_name in ('', '  ', 'C:\\notes\\O''Connor')" + '\nORDER BY id, amount\nLIMIT 1000')
   })
 
   it('keeps the saved SQL definition and formatting intact', () => {

@@ -12,7 +12,7 @@
     <article v-for="item in items" :key="item.id" class="existing-option" :class="{ selected: modelValue === String(item.id) }" :data-testid="`sql-configuration-${item.id}`">
       <label class="target-option">
         <input type="radio" name="sql-save-target" :data-testid="`sql-save-target-${item.id}`" :checked="modelValue === String(item.id)" :disabled="disabled || selectionDisabled || loading || !!error" @change="emit('update:modelValue', String(item.id))" />
-        <span><strong>{{ item.deleted ? '重新登记' : '覆盖' }} {{ item.comparisonCode || item.tableName }}</strong><span class="configuration-name">{{ item.configurationName || item.displayName || '默认配置' }}</span><small>{{ item.customSql ? '自定义 SQL' : '普通登记' }} · 版本 {{ item.version }} · {{ item.fields?.length || 0 }} 个比对字段</small><small>比对条数：{{ item.compareLimit ?? '全部' }} · 样本数：{{ item.sampleLimit === -1 ? '全量' : item.sampleLimit ?? 100 }} · 最大hash分区数：{{ item.maxPartitionNum ?? 64 }} · 读取分区数：{{ item.partitionNum ?? 1 }}</small></span>
+        <span><strong>{{ item.deleted ? '重新登记' : '覆盖' }} {{ item.comparisonCode || item.tableName }}</strong><span class="configuration-name">{{ item.configurationName || item.displayName || '默认配置' }}</span><small>{{ item.customSql ? '自定义 SQL' : '普通登记' }} · 版本 {{ item.version }} · {{ item.fields?.length || 0 }} 个比对字段</small><small>样本数：{{ item.sampleLimit === -1 ? '全量' : item.sampleLimit ?? 100 }} · 最大hash分区数：{{ item.maxPartitionNum ?? 64 }} · 读取分区数：{{ item.partitionNum ?? 1 }}</small><small v-if="item.customSql && item.compareLimit != null">历史范围：按已保存结果键排序后 LIMIT {{ item.compareLimit }}</small></span>
       </label>
       <div class="sql-preview">
         <p v-if="item.previewError" class="preview-error">{{ item.previewError }}。仍可选择此配置，用当前已校验 SQL 覆盖修复。</p>

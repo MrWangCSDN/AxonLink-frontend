@@ -146,6 +146,10 @@ export function loadCustomSqlConfigurations(sql) {
   return request(`${PREFIX}/custom-sql/configurations`, json('POST', { sql }))
 }
 
+export function prepareCustomSqlDraft(body) {
+  return request(`${PREFIX}/custom-sql/prepare-draft`, json('POST', body))
+}
+
 export function createCustomSqlRegistration(body) {
   return request(`${PREFIX}/custom-sql`, json('POST', body))
 }

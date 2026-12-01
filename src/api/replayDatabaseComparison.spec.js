@@ -110,6 +110,17 @@ describe('replayDatabaseComparison api', () => {
     )
   })
 
+  it('prepares a legacy SQL range without saving the registration', async () => {
+    const body = { sql: 'SELECT id AS "ID" FROM acct ORDER BY id DESC', compareLimit: 50,
+      resultKeyColumns: ['id'], resultColumns: [{ columnName: 'id', columnLabel: 'ID' }] }
+    expect(comparisonApi.prepareCustomSqlDraft).toBeTypeOf('function')
+    await comparisonApi.prepareCustomSqlDraft(body)
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      '/ai/parallel-replay/database-comparison-fields/custom-sql/prepare-draft',
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  })
+
   it('uses the employee-only technology owner search without changing collaborator lookup', async () => {
     await searchTechnologyOwners('100101', 100);
     expect(request).toHaveBeenCalledWith('/ai/parallel-replay/database-comparison-fields/technology-owners?keyword=100101&limit=50')

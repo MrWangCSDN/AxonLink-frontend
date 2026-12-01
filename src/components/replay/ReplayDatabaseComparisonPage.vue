@@ -371,10 +371,11 @@ import ReplayDatabaseComparisonVersionHistory from './ReplayDatabaseComparisonVe
 import { exportInitialImportErrors } from './initialImportErrorWorkbook.js'
 import { buildScopePreview } from './replayDatabaseComparisonScope.js'
 import { formatSampleLimit } from './replayDatabaseComparisonSampleLimit.js'
-import { createCustomSqlDraft, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
+import { createCustomSqlDraft, hasLegacyCompareLimit, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
 import {
   createRegistration,
   createCustomSqlRegistration,
+  prepareCustomSqlDraft,
   updateCustomSqlRegistration,
   deleteRegistration as deleteRegistrationApi,
   generateVersion,
@@ -673,6 +674,7 @@ const mapRegistration = registration => ({
   whereSql: registration.whereSql || null,
   compareLimit: registration.compareLimit ?? null,
   primaryKeyNames: registration.primaryKeyNames || [],
+  orderingPrimaryKeyNames: registration.orderingPrimaryKeyNames,
   comparisonKey: registration.comparisonKey || null,
 })
 const loadRegistrationDetail = async id => mapRegistration(await loadRegistration(id))
@@ -815,7 +817,7 @@ const copyConfiguration = async row => {
   try {
     const registration = await hydrateRegistration(row)
     if (request !== editorLoadSequence) return
-    if (registration.customSql || hasLegacyWhere(registration)) {
+    if (registration.customSql || hasLegacyWhere(registration) || hasLegacyCompareLimit(registration)) {
       const draft = await prepareSqlRegistration(registration)
       if (request === editorLoadSequence) showCustomSqlEditor(draft, true)
     } else {
@@ -842,11 +844,35 @@ const closeEditor = () => {
   dismissEditor()
 }
 const prepareSqlRegistration = async (registration, columns = []) => {
-  if (registration.customSql || !hasLegacyWhere(registration) || columns.length) {
-    return createCustomSqlDraft(registration, columns)
+  if (registration.customSql) {
+    if (!hasLegacyCompareLimit(registration)) return registration
+    try {
+      const prepared = await prepareCustomSqlDraft({
+        sql: registration.customSql.sql,
+        compareLimit: registration.compareLimit,
+        resultKeyColumns: registration.comparisonKey?.columnNames || [],
+        resultColumns: registration.customSql.resultColumns || [],
+      })
+      if (typeof prepared?.sql !== 'string' || !prepared.sql.trim()) throw new Error('历史行数范围准备失败：未返回有效 SQL')
+      if (typeof prepared.sourceTableName !== 'string'
+        || prepared.sourceTableName.toLocaleLowerCase() !== displayTableName(registration)?.toLocaleLowerCase()) {
+        throw new Error('历史行数范围准备失败：来源表发生变化，请修改 SQL 后重新解析')
+      }
+      return { ...registration, compareLimit: null, customSql: { ...registration.customSql, sql: prepared.sql } }
+    } catch (error) {
+      return { ...registration, pendingLegacyLimit: registration.compareLimit,
+        legacyLimitError: error?.message || '历史行数范围无法自动恢复，请修改 SQL 后重新解析' }
+    }
   }
-  const baseColumns = await loadBaseColumns(displayTableName(registration))
-  return createCustomSqlDraft(registration, baseColumns)
+  const baseColumns = columns.length || (!hasLegacyWhere(registration) && !hasLegacyCompareLimit(registration))
+    ? columns : await loadBaseColumns(displayTableName(registration))
+  try {
+    return createCustomSqlDraft(registration, baseColumns)
+  } catch (error) {
+    if (error?.code !== 'LEGACY_COMPARE_LIMIT_INVALID') throw error
+    return { ...createCustomSqlDraft({ ...registration, compareLimit: null }, baseColumns),
+      pendingLegacyLimit: registration.compareLimit, legacyLimitError: error.message }
+  }
 }
 const showCustomSqlEditor = (registration = null, createAdditional = false) => {
   dismissEditor()
@@ -890,7 +916,7 @@ const saveCustomSqlRegistration = async payload => {
     sql: payload.sql,
     fieldNames: payload.fieldNames,
     resultKeyColumns: payload.resultKeyColumns,
-    compareLimit: payload.compareLimit,
+    compareLimit: null,
     maxPartitionNum: payload.maxPartitionNum,
     ...(id != null && version !== undefined ? { version } : {}),
     ...(payload.createAdditionalConfiguration === true ? { createAdditionalConfiguration: true } : {}),

@@ -3,14 +3,20 @@
     <section class="custom-sql-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-sql-title" data-testid="custom-sql-dialog">
       <header>
         <div><h3 id="custom-sql-title">{{ isReregistering ? '重新登记自定义 SQL' : hasSavedRegistration && !createAdditionalConfiguration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>两侧共用单表 SELECT，支持计算列和聚合。</p></div>
-        <button type="button" aria-label="关闭自定义 SQL" data-testid="close-custom-sql" :disabled="saving" @click="emit('close')">×</button>
+        <button type="button" aria-label="关闭自定义 SQL" data-testid="close-custom-sql" :disabled="saving" @click="close">×</button>
       </header>
       <div class="custom-sql-body">
         <label>配置名称<input v-model="displayName" data-testid="custom-sql-name" maxlength="200" :disabled="saving" placeholder="默认配置" /></label>
         <p v-if="selectedTarget" class="help">{{ isReregistering ? '重新登记固定标识' : '覆盖固定标识' }}：{{ targetCode }}</p>
         <label>SQL<textarea v-model="sql" data-testid="custom-sql-text" rows="10" spellcheck="false" :disabled="saving" placeholder="SELECT id, SUM(amount) AS total_amt FROM account GROUP BY id" /></label>
-        <p class="help">使用无 schema 的基础表名，由 BASE 母库校验。外层 WHERE 可用 AND / OR / NOT 组合单层 EXISTS / NOT EXISTS；内层仅限 SELECT 1 或 SELECT *，查询同一 BASE schema 的单张基础表。暂不支持 IN 子查询、FROM 派生表、JOIN、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。计算列需提供唯一英文别名。LIMIT 请通过下方比对条数设置。</p>
-        <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || analyzing || saving" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
+        <p class="help">使用无 schema 的基础表名，由 BASE 母库校验。外层 WHERE 可用 AND / OR / NOT 组合单层 EXISTS / NOT EXISTS；内层仅限 SELECT 1 或 SELECT *，查询同一 BASE schema 的单张基础表。暂不支持 IN 子查询、FROM 派生表、JOIN、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。计算列需提供唯一英文别名。需要限制行数时，在 SQL 外层写 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY；不支持 OFFSET / FETCH。</p>
+        <section v-if="hasPendingLegacyLimit" class="legacy-range" data-testid="legacy-sql-limit" role="status">
+          <p>历史范围尚未带入：按已保存结果键排序后 LIMIT {{ pendingLegacyLimit }}。请先校验 SQL，再选择如何处理历史范围。</p>
+          <p v-if="legacyLimitError">{{ legacyLimitError }}</p>
+          <p class="help">“改用当前 SQL 范围”会移除旧独立条数限制，执行范围以当前 SQL 为准；点击后仍需保存配置才会生效。</p>
+          <div><button type="button" data-testid="restore-legacy-sql-limit" :disabled="!canResolveLegacyLimit" @click="restoreLegacyLimit">{{ preparingDraft ? '带入中…' : '重新带入历史范围' }}</button> <button type="button" data-testid="use-current-sql-range" :disabled="!canResolveLegacyLimit" @click="useCurrentSqlRange">改用当前 SQL 范围</button></div>
+        </section>
+        <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || analyzing || saving || preparingDraft" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
         <dl v-if="analysis || lockedSource" class="source-metadata">
           <dt>表英文名</dt><dd><span data-testid="custom-sql-table-name">{{ registeredTableName }}</span><small v-if="lockedSource">登记表在创建后固定</small></dd>
           <dt>表中文名</dt><dd data-testid="custom-sql-table-comment">{{ registeredTableComment || '-' }}</dd>
@@ -24,7 +30,7 @@
           :model-value="saveTargetId"
           :loading="configurationsLoading"
           :error="configurationsError"
-          :disabled="saving"
+          :disabled="saving || preparingDraft"
           :selection-disabled="!configurationsReady"
           @update:model-value="selectSaveTarget"
           @reload="reloadConfigurations"
@@ -33,7 +39,7 @@
         <section v-if="analysis" class="result-columns">
           <h4>选择并排序结果字段</h4>
           <label>来源比对键
-            <select data-testid="sql-source-index" :value="selectedIndexName" :disabled="saving || !keyOptions.length" @change="selectIndex($event.target.value)">
+            <select data-testid="sql-source-index" :value="selectedIndexName" :disabled="saving || preparingDraft || !keyOptions.length" @change="selectIndex($event.target.value)">
               <option value="" disabled>请选择来源表主键或唯一索引</option>
               <option v-for="option in keyOptions" :key="option.indexName" :value="option.indexName">{{ option.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引' }} · {{ option.indexName }}（{{ option.columnNames.join(', ') }}）</option>
             </select>
@@ -42,38 +48,36 @@
           <div class="columns-scroll"><table>
             <thead><tr><th>参与比对</th><th>结果字段</th><th>类型</th><th>结果比对键</th></tr></thead>
             <tbody><tr v-for="column in analysis.resultColumns" :key="column.columnName">
-              <td><input type="checkbox" :aria-label="`参与比对 ${column.columnName}`" :data-testid="`sql-select-${column.columnName}`" :checked="selectedNames.includes(column.columnName)" :disabled="saving || keyNames.includes(column.columnName)" @change="toggleField(column.columnName, $event.target.checked)" /></td>
+              <td><input type="checkbox" :aria-label="`参与比对 ${column.columnName}`" :data-testid="`sql-select-${column.columnName}`" :checked="selectedNames.includes(column.columnName)" :disabled="saving || preparingDraft || keyNames.includes(column.columnName)" @change="toggleField(column.columnName, $event.target.checked)" /></td>
               <td>{{ column.columnName }}<small v-if="column.columnLabel && column.columnLabel !== column.columnName">{{ column.columnLabel }}</small></td>
               <td>{{ column.dataType || '-' }}</td>
               <td><input type="checkbox" :aria-label="`结果比对键 ${column.columnName}`" :data-testid="`sql-key-${column.columnName}`" :checked="keyNames.includes(column.columnName)" disabled /></td>
             </tr></tbody>
           </table></div>
           <h4>输出顺序</h4>
-          <ol class="output-order"><li v-for="(name, index) in selectedNames" :key="name"><span>{{ name }} <b v-if="keyNames.includes(name)">结果比对键</b></span><button type="button" :data-testid="`sql-move-up-${name}`" :aria-label="`上移 ${name}`" :disabled="saving || index === 0" @click="moveField(index, -1)">↑</button><button type="button" :aria-label="`下移 ${name}`" :disabled="saving || index === selectedNames.length - 1" @click="moveField(index, 1)">↓</button></li></ol>
+          <ol class="output-order"><li v-for="(name, index) in selectedNames" :key="name"><span>{{ name }} <b v-if="keyNames.includes(name)">结果比对键</b></span><button type="button" :data-testid="`sql-move-up-${name}`" :aria-label="`上移 ${name}`" :disabled="saving || preparingDraft || index === 0" @click="moveField(index, -1)">↑</button><button type="button" :aria-label="`下移 ${name}`" :disabled="saving || preparingDraft || index === selectedNames.length - 1" @click="moveField(index, 1)">↓</button></li></ol>
         </section>
         <p v-else class="help">请校验并解析当前 SQL，以获取来源表最新主键和唯一索引。结果字段需覆盖至少一个完整索引。</p>
         <div class="limits">
-          <label>比对条数<input v-model="compareLimit" type="number" min="1" max="10000000" data-testid="custom-sql-limit" :disabled="saving" placeholder="留空表示全部结果" /></label>
           <label>样本数<select :value="visibleSampleLimitMode" data-testid="custom-sql-sample-mode" :disabled="saving || !canConfigurePartitions" @change="sampleLimitMode = $event.target.value"><option value="LIMITED">指定数量</option><option value="ALL">全量</option></select></label>
           <label v-show="visibleSampleLimitMode === 'LIMITED'">指定样本数<input :value="visibleSampleLimit" type="number" min="0" max="10000" step="1" data-testid="custom-sql-sample" :disabled="visibleSampleLimitMode === 'ALL' || saving || !canConfigurePartitions" @input="sampleLimit = $event.target.value === '' ? '' : $event.target.valueAsNumber" /></label>
           <label>最大hash分区数<input v-model.number="maxPartitionNum" type="number" min="1" max="256" step="1" data-testid="custom-sql-max-partition" :disabled="saving" /></label>
           <label>读取分区数<input :value="visiblePartitionNum" type="number" min="1" max="256" data-testid="custom-sql-partition" :disabled="saving || !canConfigurePartitions" @input="partitionNum = $event.target.value === '' ? '' : $event.target.valueAsNumber" /></label>
         </div>
-        <p class="help">比对条数在聚合查询外层按结果键排序后截取。最大hash分区数为 1–256 的整数，默认 64。指定样本数为 0–10000，默认 100；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。<template v-if="useDefaultCreationParameters">无参数配置权限，新增使用默认样本数 {{ DEFAULT_SAMPLE_LIMIT }} 和读取分区数 {{ DEFAULT_PARTITION_NUM }}。</template><template v-else>样本数与读取分区数由有配置权限的人员修改。</template></p>
+        <p class="help">最大hash分区数为 1–256 的整数，默认 64。指定样本数为 0–10000，默认 100；0 表示仅汇总。全量保存比对范围内的全部差异行，字段值展示长度沿用现有限制。<template v-if="useDefaultCreationParameters">无参数配置权限，新增使用默认样本数 {{ DEFAULT_SAMPLE_LIMIT }} 和读取分区数 {{ DEFAULT_PARTITION_NUM }}。</template><template v-else>样本数与读取分区数由有配置权限的人员修改。</template></p>
         <p v-if="validationMessage" class="validation-message" role="status">{{ validationMessage }}</p>
         <div v-if="errorMessage" class="sql-error" data-testid="custom-sql-error" role="alert"><p>{{ errorMessage }}</p><ul v-if="saveError?.data?.errors?.length"><li v-for="(item, index) in saveError.data.errors" :key="index">{{ item.fieldName || item.path || '' }} {{ item.reason }}</li></ul></div>
       </div>
-      <footer><button type="button" :disabled="saving" @click="emit('close')">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? `重新登记 ${targetCode}` : selectedTarget ? `覆盖 ${targetCode}` : '新增配置' }}</button></footer>
+      <footer><button type="button" :disabled="saving" @click="close">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? `重新登记 ${targetCode}` : selectedTarget ? `覆盖 ${targetCode}` : '新增配置' }}</button></footer>
     </section>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { analyzeCustomSql, loadCustomSqlConfigurations, loadBaseColumns } from '../../api/replayDatabaseComparison.js'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { analyzeCustomSql, loadCustomSqlConfigurations, loadBaseColumns, prepareCustomSqlDraft } from '../../api/replayDatabaseComparison.js'
 import ReplayDatabaseComparisonSqlSaveTarget from './ReplayDatabaseComparisonSqlSaveTarget.vue'
 import { createCustomSqlDraft, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
-import { validateScopeDraft } from './replayDatabaseComparisonScope.js'
 
 const DEFAULT_SAMPLE_LIMIT = 100
 const DEFAULT_PARTITION_NUM = 1
@@ -83,6 +87,7 @@ const props = defineProps({
   analyzeSql: { type: Function, default: analyzeCustomSql },
   loadConfigurations: { type: Function, default: loadCustomSqlConfigurations },
   loadColumns: { type: Function, default: loadBaseColumns },
+  prepareDraft: { type: Function, default: prepareCustomSqlDraft },
   canConfigurePartitions: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
   saveError: { type: Object, default: null },
@@ -110,7 +115,12 @@ const displayName = ref(initial?.configurationName || initial?.displayName || '�
 const initialSql = initial?.customSql ?? initial?.customSqlDraft
 const lockedSource = initialSql?.sourceTableName || initial?.sourceTableName || initial?.tableName || ''
 const sql = ref(initialSql?.sql ?? '')
-const compareLimit = ref(initial?.compareLimit ?? '')
+const pendingLegacyLimit = ref(initial?.pendingLegacyLimit ?? initial?.compareLimit ?? null)
+const legacyLimitError = ref(initial?.legacyLimitError || '')
+const hasPendingLegacyLimit = computed(() => pendingLegacyLimit.value != null)
+const preparingDraft = ref(false)
+let prepareSequence = 0
+let applyingPreparedSql = false
 const sampleLimitMode = ref(initial?.sampleLimit === -1 ? 'ALL' : 'LIMITED')
 const sampleLimit = ref(initial?.sampleLimit === -1 ? DEFAULT_SAMPLE_LIMIT : initial?.sampleLimit ?? DEFAULT_SAMPLE_LIMIT)
 const partitionNum = ref(initial?.partitionNum ?? DEFAULT_PARTITION_NUM)
@@ -145,9 +155,13 @@ const analysisError = ref('')
 let analysisSequence = 0
 
 watch(sql, () => {
+  if (!applyingPreparedSql) {
+    prepareSequence++
+    preparingDraft.value = false
+  }
   analysisSequence++
   configurationsSequence++
-  saveTargetId.value = requiresReselection.value ? '' : hasSavedRegistration && !props.createAdditionalConfiguration ? String(initial.id) : 'new'
+  if (!applyingPreparedSql) saveTargetId.value = requiresReselection.value ? '' : hasSavedRegistration && !props.createAdditionalConfiguration ? String(initial.id) : 'new'
   configurations.value = []
   configurationsReady.value = false
   configurationsLoading.value = false
@@ -155,9 +169,9 @@ watch(sql, () => {
   analyzing.value = false
   analysis.value = null
   analyzedInput.value = ''
-  selectedNames.value = []
+  if (!applyingPreparedSql) selectedNames.value = []
   selectedIndexName.value = ''
-  if (!isConvertedDraft) {
+  if (!isConvertedDraft && !applyingPreparedSql) {
     selectedKeySnapshot.value = null
     restoreSavedKey = false
   }
@@ -172,20 +186,21 @@ const validationMessage = computed(() => {
   if (!keyOptions.value.length) return '结果字段未覆盖来源表的完整主键或唯一索引，普通索引不支持，请修改 SQL 后重新解析'
   if (!selectedIndexName.value) return '请选择来源比对键'
   if (!selectedNames.value.length) return '请选择参与比对的结果字段'
-  const scopeError = validateScopeDraft(null, compareLimit.value)[0]
-  if (scopeError) return scopeError.reason
+  if (hasPendingLegacyLimit.value) return '请明确带入历史范围或改用当前 SQL 范围后再保存'
   if (!Number.isInteger(maxPartitionNum.value) || maxPartitionNum.value < 1 || maxPartitionNum.value > 256) return '最大hash分区数必须为 1 至 256 的整数'
   if (props.canConfigurePartitions && sampleLimitMode.value !== 'ALL' && (!Number.isInteger(sampleLimit.value) || sampleLimit.value < 0 || sampleLimit.value > 10000)) return '样本数必须为 0 至 10000 的整数'
   if (props.canConfigurePartitions && (!Number.isInteger(partitionNum.value) || partitionNum.value < 1 || partitionNum.value > 256)) return '读取分区数必须为 1 至 256 的整数'
   return ''
 })
-const canSave = computed(() => !props.saving && !analyzing.value && !validationMessage.value
+const canResolveLegacyLimit = computed(() => !props.saving && !analyzing.value && !preparingDraft.value
+  && analysis.value && analyzedInput.value === sql.value && keyNames.value.length > 0 && selectedNames.value.length > 0)
+const canSave = computed(() => !props.saving && !analyzing.value && !preparingDraft.value && !validationMessage.value
   && configurationsReady.value && !configurationsLoading.value && !configurationsError.value
   && !requiresReselection.value && (saveTargetId.value === 'new' || Boolean(selectedTarget.value)))
 const errorMessage = computed(() => analysisError.value || props.saveError?.message || '')
 
 const selectSaveTarget = id => {
-  if (props.saving || !configurationsReady.value || configurationsLoading.value || configurationsError.value) return
+  if (props.saving || preparingDraft.value || !configurationsReady.value || configurationsLoading.value || configurationsError.value) return
   if (id !== 'new' && !configurations.value.some(item => String(item.id) === id)) return
   saveTargetId.value = id
   requiresReselection.value = false
@@ -335,6 +350,45 @@ const moveField = (index, offset) => {
   ordered.splice(index + offset, 0, name)
   selectedNames.value = ordered
 }
+const restoreLegacyLimit = async () => {
+  if (!canResolveLegacyLimit.value) return
+  const request = ++prepareSequence
+  const requestedSql = sql.value
+  const requestedAnalysis = analysis.value
+  preparingDraft.value = true
+  legacyLimitError.value = ''
+  try {
+    const result = await props.prepareDraft({ sql: requestedSql, compareLimit: pendingLegacyLimit.value,
+      resultKeyColumns: [...keyNames.value], resultColumns: requestedAnalysis.resultColumns })
+    if (request !== prepareSequence || requestedSql !== sql.value || requestedAnalysis !== analysis.value) return
+    if (!result?.sql?.trim() || result.sourceTableName?.toLowerCase() !== requestedAnalysis.sourceTableName?.toLowerCase()) {
+      throw new Error('历史范围转换响应与来源表不一致，请重试')
+    }
+    applyingPreparedSql = true
+    sql.value = result.sql
+    await nextTick()
+    applyingPreparedSql = false
+    if (request !== prepareSequence) return
+    pendingLegacyLimit.value = null
+    preparingDraft.value = false
+    await analyze()
+  } catch (error) {
+    if (request === prepareSequence) legacyLimitError.value = error?.message || '历史范围转换失败，请重试'
+  } finally {
+    if (request === prepareSequence) preparingDraft.value = false
+  }
+}
+const useCurrentSqlRange = () => {
+  if (!canResolveLegacyLimit.value) return
+  pendingLegacyLimit.value = null
+  legacyLimitError.value = ''
+}
+const close = () => {
+  prepareSequence++
+  analysisSequence++
+  configurationsSequence++
+  emit('close')
+}
 const save = () => {
   if (!canSave.value) return
   emit('save', {
@@ -345,12 +399,12 @@ const save = () => {
     sql: analysis.value.sql || sql.value,
     fieldNames: [...selectedNames.value],
     resultKeyColumns: [...keyNames.value],
-    compareLimit: compareLimit.value === '' ? null : Number(compareLimit.value),
+    compareLimit: null,
     maxPartitionNum: maxPartitionNum.value,
     ...(props.canConfigurePartitions ? { sampleLimit: sampleLimitMode.value === 'ALL' ? -1 : sampleLimit.value, partitionNum: partitionNum.value } : {}),
   })
 }
-onBeforeUnmount(() => { analysisSequence++; configurationsSequence++ })
+onBeforeUnmount(() => { prepareSequence++; analysisSequence++; configurationsSequence++ })
 </script>
 
 <style scoped>
@@ -384,5 +438,6 @@ th { position: sticky; top: 0; background: var(--code-header-bg); }
 .limits input, .limits select { min-width: 0; }
 .validation-message, .selection-message { font-size: 12px; color: var(--text-muted); }
 .sql-error { padding: 10px; border: 1px solid var(--c-error-code-text); color: var(--c-error-code-text); background: var(--bg-card); }
+.legacy-range { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 4px; font-size: 13px; line-height: 1.6; }
 @media (max-width: 700px) { .limits { grid-template-columns: 1fr; } }
 </style>

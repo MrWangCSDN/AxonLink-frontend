@@ -137,22 +137,19 @@
 
         <section v-if="selectedTable" class="editor-block scope-block">
           <div class="block-heading">
-            <strong>3. 比对参数</strong>
+            <span>需要过滤或限制行数时，使用自定义 SQL。</span>
             <button v-if="!isTableMissingCleanup" type="button" class="custom-sql-filter-button"
-              data-testid="use-custom-sql-filter" :disabled="!canConvertToCustomSql" @click="convertToCustomSql">使用自定义 SQL 过滤</button>
+              data-testid="use-custom-sql-filter" :disabled="!canConvertToCustomSql" @click="convertToCustomSql">使用自定义 SQL</button>
           </div>
           <div v-if="legacyWhere" class="legacy-where" data-testid="legacy-where-preview">
             <strong>历史过滤条件（只读）</strong>
-            <span v-if="!isTableMissingCleanup && !copyRequiresCustomSql">保存时保留原条件。需要修改过滤时，请点击「使用自定义 SQL 过滤」。</span>
+            <span v-if="!isTableMissingCleanup && !copyRequiresCustomSql">保存时保留原条件。需要修改过滤时，请点击「使用自定义 SQL」。</span>
             <pre>{{ legacyWherePreview }}</pre>
           </div>
-          <div class="comparison-parameter">
-            <label for="compare-limit">比对条数</label>
-            <input ref="compareLimitInputRef" id="compare-limit" data-testid="compare-limit" type="number"
-              min="1" max="10000000" step="1" :value="compareLimit ?? ''" placeholder="不限"
-              :disabled="isFieldMaintenanceDisabled" :aria-invalid="Boolean(compareLimitError)"
-              aria-describedby="compare-limit-help" @input="compareLimit = $event.target.value === '' ? null : Number($event.target.value)" />
-            <span id="compare-limit-help">1–10000000 的整数，留空不限。设置后按所选索引字段顺序截取。</span>
+          <div v-if="compareLimit != null" class="legacy-where" data-testid="legacy-limit-preview">
+            <strong>历史行数范围（只读）</strong>
+            <span v-if="!isTableMissingCleanup && !copyRequiresCustomSql">保存时保留原范围。需要修改时，请使用自定义 SQL。</span>
+            <pre>{{ legacyLimitPreview }}</pre>
           </div>
           <p v-if="compareLimitError" class="registration-error" role="alert">{{ compareLimitError }}</p>
           <p v-if="legacyWhereError && columnsLoaded" class="registration-error" role="alert">{{ legacyWhereError }}</p>
@@ -230,7 +227,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Database } from 'lucide-vue-next'
 import { loadBaseColumns, searchBaseTables, searchTechnologyOwners } from '../../api/replayDatabaseComparison.js'
 import { buildScopePreview, validateScopeDraft } from './replayDatabaseComparisonScope.js'
-import { hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
+import { hasLegacyCompareLimit, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
 
 const props = defineProps({
   registrations: { type: Array, default: () => [] },
@@ -289,12 +286,12 @@ const showRequiredErrors = ref(false)
 const domainInputRef = ref(null)
 const groupOwnerInputRef = ref(null)
 const fieldsBlockRef = ref(null)
-const compareLimitInputRef = ref(null)
 const sampleLimitInputRef = ref(null)
 const maxPartitionNumInputRef = ref(null)
 const reconciledPrimaryKeySignature = ref('')
 const legacyWhere = ref(null)
 const compareLimit = ref(null)
+const orderingPrimaryKeyNames = ref(null)
 const sampleLimit = ref(DEFAULT_SAMPLE_LIMIT)
 const sampleLimitMode = ref('LIMITED')
 const maxPartitionNum = ref(64)
@@ -340,7 +337,8 @@ const isDeleteMode = computed(() => isEditing.value && columnsLoaded.value && se
 const isDeleteAction = computed(() => isTableMissingCleanup.value || isDeleteMode.value)
 const missingSelectedColumns = computed(() => selectedColumns.value.filter(column => column.missingInBase))
 const hasMissingSelectedColumns = computed(() => missingSelectedColumns.value.length > 0)
-const copyRequiresCustomSql = computed(() => additionalConfiguration.value && Boolean(legacyWhere.value))
+const copyRequiresCustomSql = computed(() => additionalConfiguration.value
+  && (Boolean(legacyWhere.value) || hasLegacyCompareLimit({ compareLimit: compareLimit.value })))
 const legacyWhereError = computed(() => {
   if (!legacyWhere.value) return ''
   const condition = legacyWhere.value.condition
@@ -357,6 +355,11 @@ const legacyWherePreview = computed(() => {
   return legacyWhereError.value ? JSON.stringify(condition, null, 2) : buildScopePreview(condition, allColumns.value)
 })
 const compareLimitError = computed(() => validateScopeDraft(null, compareLimit.value)[0]?.reason || '')
+const legacyLimitPreview = computed(() => {
+  const order = orderingPrimaryKeyNames.value
+  return [Array.isArray(order) && order.length ? `ORDER BY ${order.join(', ')}` : '', `LIMIT ${compareLimit.value}`]
+    .filter(Boolean).join('\n')
+})
 const scopeBackendErrors = computed(() => {
   if (props.saveError?.type !== 'SCOPE_INVALID') return []
   return props.saveError.errors?.length ? props.saveError.errors.map(error => error.reason) : [props.saveError.message]
@@ -377,7 +380,7 @@ const canSubmit = computed(() => {
 const canConvertToCustomSql = computed(() => {
   if (!selectedTable.value || isFieldMaintenanceDisabled.value || metadataError.value || isDeleteAction.value) return false
   if (keySelectionError.value || !comparisonKey.value || hasMissingSelectedColumns.value || !selectedColumns.value.length) return false
-  if (configurationName.value.trim().length > 200 || compareLimitError.value || hasInvalidSampleLimit.value || maxPartitionNumError.value) return false
+  if (configurationName.value.trim().length > 200 || hasInvalidSampleLimit.value || maxPartitionNumError.value) return false
   if (!Number.isInteger(effectivePartitionNum.value) || effectivePartitionNum.value < 1 || effectivePartitionNum.value > 256) return false
   return comparisonKey.value.columnNames.every(name => selectedColumns.value.some(column => column.columnName === name))
 })
@@ -386,11 +389,11 @@ const saveBlockers = computed(() => {
   if (isPrimaryKeyMissing.value) return [{ key: 'fields', label: '该表没有主键或唯一索引，请联系 DBA 创建可用索引', standalone: true }]
   if (isDeleteMode.value) return []
   if (keySelectionError.value) return [{ key: 'fields', label: keySelectionError.value, standalone: true }]
-  if (copyRequiresCustomSql.value) return [{ key: 'fields', label: '选择比对字段后，使用自定义 SQL 过滤创建同表配置。', standalone: true }]
+  if (copyRequiresCustomSql.value) return [{ key: 'fields', label: '选择比对字段后，使用自定义 SQL 创建同表配置。', standalone: true }]
   const blockers = []
   if (hasMissingSelectedColumns.value) blockers.push({ key: 'fields', label: '移除母库已删除字段' })
   if (!selectedColumns.value.length) blockers.push({ key: 'fields', label: '选择比对字段' })
-  if (compareLimitError.value) blockers.push({ key: 'compareLimit', label: '修正比对条数' })
+  if (compareLimitError.value) blockers.push({ key: 'fields', label: '使用自定义 SQL 修正历史行数限制' })
   if (sampleLimitError.value) blockers.push({ key: 'sample', label: '修正样本数' })
   if (maxPartitionNumError.value) blockers.push({ key: 'maxPartition', label: '修正最大hash分区数' })
   return blockers
@@ -403,7 +406,7 @@ const goToSaveBlocker = async () => {
   if (!blocker) return
   showRequiredErrors.value = !isFieldMaintenanceDisabled.value
   await nextTick()
-  const target = { fields: fieldsBlockRef.value, domain: domainInputRef.value, owner: groupOwnerInputRef.value, compareLimit: compareLimitInputRef.value, sample: sampleLimitInputRef.value, maxPartition: maxPartitionNumInputRef.value }[blocker.key]
+  const target = { fields: fieldsBlockRef.value, domain: domainInputRef.value, owner: groupOwnerInputRef.value, sample: sampleLimitInputRef.value, maxPartition: maxPartitionNumInputRef.value }[blocker.key]
   target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   target?.focus?.({ preventScroll: true })
 }
@@ -635,6 +638,7 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
   comparisonKey.value = null
   legacyWhere.value = null
   compareLimit.value = null
+  orderingPrimaryKeyNames.value = null
   metadataError.value = ''
   retryMetadata.value = null
   const matchesSelection = registration => registration?.id != null && registration.id === table.registrationId
@@ -646,7 +650,8 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
   const applyRegistration = registration => {
     if (requestId !== columnLoadRequestId) return
     const hasHistoricalFilter = registration && !registration.customSql && hasLegacyWhere(registration)
-    if (additionalConfiguration.value && hasHistoricalFilter && registration.fields?.length) {
+    const hasHistoricalLimit = registration && !registration.customSql && hasLegacyCompareLimit(registration)
+    if (additionalConfiguration.value && (hasHistoricalFilter || hasHistoricalLimit) && registration.fields?.length) {
       emit('edit-custom-sql', registration, true)
       return
     }
@@ -670,6 +675,10 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
       metadataValidation: registration?.metadataValidation || table.metadataValidation,
     }
     selectedTable.value = selectedIdentity
+    const savedOrder = registration?.orderingPrimaryKeyNames
+    orderingPrimaryKeyNames.value = savedOrder == null || (Array.isArray(savedOrder) && !savedOrder.length)
+      ? registration?.comparisonKey?.columnNames ? [...registration.comparisonKey.columnNames] : null
+      : Array.isArray(savedOrder) ? [...savedOrder] : savedOrder
     columnsLoaded.value = false
     const applyColumns = metadata => {
       if (requestId !== columnLoadRequestId) return
@@ -679,6 +688,9 @@ const selectTable = (table, createAdditional = props.createAdditionalConfigurati
         : selectedIdentity.registrationStatus === 'ACTIVE' ? 'edit' : 'add'
       const metadataValidation = selectedIdentity.metadataValidation
       comparisonKey.value = registration?.comparisonKey || keyOptions.value[0] || null
+      if (orderingPrimaryKeyNames.value == null && comparisonKey.value?.columnNames) {
+        orderingPrimaryKeyNames.value = [...comparisonKey.value.columnNames]
+      }
       selectedColumns.value = props.loadKeys
         ? (mode === 'edit' ? mergeRegisteredFields(registration?.fields || [], allColumns.value) : [])
         : reconcileSelectedColumns(registration?.fields || [], allColumns.value, Boolean(metadataValidation?.primaryKeyChanged), mode)
@@ -858,6 +870,8 @@ const convertToCustomSql = () => {
     whereConditionConfigured: Boolean(legacyWhere.value),
     whereSql: legacyWhere.value?.sql ?? null,
     compareLimit: compareLimit.value,
+    orderingPrimaryKeyNames: Array.isArray(orderingPrimaryKeyNames.value)
+      ? [...orderingPrimaryKeyNames.value] : orderingPrimaryKeyNames.value,
     sampleLimit: effectiveSampleLimit.value,
     partitionNum: effectivePartitionNum.value,
     maxPartitionNum: maxPartitionNum.value,
@@ -951,6 +965,7 @@ const resetSelectedTable = () => {
   selectedFieldKeyword.value = ''
   legacyWhere.value = null
   compareLimit.value = null
+  orderingPrimaryKeyNames.value = null
   reconciledPrimaryKeySignature.value = ''
   keyOptions.value = []
   comparisonKey.value = null

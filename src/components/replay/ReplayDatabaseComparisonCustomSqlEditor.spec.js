@@ -38,6 +38,114 @@ const parse = async wrapper => {
 }
 
 describe('custom SQL registration editor', () => {
+  it('uses SQL LIMIT for the input range while keeping sample and partition controls', async () => {
+    const limitedSql = `${sql} ORDER BY currency LIMIT 25`
+    analyze.mockResolvedValue({ ...analysis, sql: limitedSql })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, canConfigurePartitions: true } })
+    expect(wrapper.find('[data-testid="custom-sql-limit"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(limitedSql)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="custom-sql-sample"]').setValue('0')
+    await wrapper.get('[data-testid="custom-sql-max-partition"]').setValue('32')
+    await wrapper.get('[data-testid="custom-sql-partition"]').setValue('2')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ sql: limitedSql, compareLimit: null, sampleLimit: 0, maxPartitionNum: 32, partitionNum: 2 })
+  })
+
+  it('keeps a failed legacy conversion pending, then restores its range and reanalyzes without losing the draft', async () => {
+    const preparedSql = `${sql} ORDER BY currency LIMIT 12`
+    const initial = { ...existingConfigurations[0], compareLimit: 12, pendingLegacyLimit: 12,
+      legacyLimitError: '旧范围转换失败', customSql: { ...analysis }, comparisonKey: primary }
+    const prepareDraft = vi.fn().mockRejectedValueOnce(new Error('暂时无法转换')).mockResolvedValueOnce({ sql: preparedSql, sourceTableName: 'acct' })
+    analyze.mockResolvedValueOnce(analysis).mockResolvedValueOnce({ ...analysis, sql: preparedSql })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, prepareDraft } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="custom-sql-name"]').setValue('保留当前名称')
+    await wrapper.get('[data-testid="sql-move-up-total_amt"]').trigger('click')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="restore-legacy-sql-limit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="legacy-sql-limit"]').text()).toContain('暂时无法转换')
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="restore-legacy-sql-limit"]').trigger('click')
+    await flushPromises()
+    expect(prepareDraft).toHaveBeenLastCalledWith({ sql, compareLimit: 12, resultKeyColumns: ['currency'], resultColumns: columns })
+    expect(analyze).toHaveBeenLastCalledWith(preparedSql)
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(preparedSql)
+    expect(wrapper.find('[data-testid="legacy-sql-limit"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 21, version: 8, displayName: '保留当前名称', sql: preparedSql,
+      fieldNames: ['total_amt', 'currency'], resultKeyColumns: ['currency'], compareLimit: null })
+  })
+
+  it('requires an explicit current-range choice before replacing an unconvertible legacy limit', async () => {
+    const initial = { ...existingConfigurations[0], compareLimit: 0, pendingLegacyLimit: 0,
+      customSql: { ...analysis }, comparisonKey: primary }
+    const prepareDraft = vi.fn()
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, prepareDraft } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    await wrapper.get('[data-testid="use-current-sql-range"]').trigger('click')
+    expect(prepareDraft).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ sql, compareLimit: null })
+  })
+
+  it('does not apply a delayed range conversion after the SQL draft changes', async () => {
+    let resolvePrepare
+    const prepareDraft = vi.fn(() => new Promise(resolve => { resolvePrepare = resolve }))
+    const initial = { ...existingConfigurations[0], compareLimit: 12, pendingLegacyLimit: 12, customSql: { ...analysis }, comparisonKey: primary }
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, prepareDraft } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="restore-legacy-sql-limit"]').trigger('click')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql + ' ')
+    resolvePrepare({ sql: sql + ' LIMIT 12', sourceTableName: 'acct' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql + ' ')
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="legacy-sql-limit"]').exists()).toBe(true)
+  })
+
+  it('preserves the chosen overwrite target and a 409 reselection requirement during range preparation', async () => {
+    let resolvePrepare
+    const preparedSql = `${sql} ORDER BY currency LIMIT 12`
+    const prepareDraft = vi.fn(() => new Promise(resolve => { resolvePrepare = resolve }))
+    const initial = { ...existingConfigurations[0], compareLimit: 12, customSql: { ...analysis }, comparisonKey: primary }
+    analyze.mockResolvedValueOnce(analysis).mockResolvedValueOnce({ ...analysis, sql: preparedSql })
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, prepareDraft,
+      loadConfigurations: vi.fn(async () => existingConfigurations) } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    await wrapper.get('[data-testid="restore-legacy-sql-limit"]').trigger('click')
+    expect(wrapper.get('[data-testid="sql-save-target-new"]').element.disabled).toBe(true)
+    await wrapper.setProps({ saveError: { status: 409, message: '版本已变化' } })
+    resolvePrepare({ sql: preparedSql, sourceTableName: 'acct' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
+    expect(wrapper.get('.selection-message').text()).toContain('重新选择')
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ id: 22, version: 9, sql: preparedSql, compareLimit: null })
+  })
+
+  it('ignores a pending legacy conversion after closing the editor', async () => {
+    let resolvePrepare
+    const prepareDraft = vi.fn(() => new Promise(resolve => { resolvePrepare = resolve }))
+    const initial = { ...existingConfigurations[0], compareLimit: 12, customSql: { ...analysis }, comparisonKey: primary }
+    const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial, analyzeSql: analyze, prepareDraft } })
+    await parse(wrapper)
+    await wrapper.get('[data-testid="restore-legacy-sql-limit"]').trigger('click')
+    await wrapper.get('[data-testid="close-custom-sql"]').trigger('click')
+    resolvePrepare({ sql: `${sql} LIMIT 12`, sourceTableName: 'acct' })
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="custom-sql-text"]').element.value).toBe(sql)
+    expect(wrapper.emitted('save')).toBeUndefined()
+  })
+
   it('opens an unpersisted conversion as a new registration and requires fresh SQL analysis', async () => {
     const initial = { sourceTableName: 'acct', fields: columns, configurationName: '当前草稿',
       customSqlDraft: { sql, sourceTableName: 'acct' }, metadataValidation: { status: 'VALID' }, sampleLimit: -1, partitionNum: 16 }
@@ -140,19 +248,24 @@ describe('custom SQL registration editor', () => {
   })
 
   it('copies a SQL configuration into a new named registration without its original identity', async () => {
+    const preparedSql = `${sql} ORDER BY currency LIMIT 22`
     const initial = { id: 11, version: 4, tableName: 'acct_1', sourceTableName: 'acct', configurationName: '汇总一',
       sampleLimit: -1, partitionNum: 8, maxPartitionNum: 128, compareLimit: 22,
       customSql: { sql, sourceTableName: 'acct', resultColumns: columns },
       fields: [{ columnName: 'currency' }, { columnName: 'total_amt' }], comparisonKey: { columnNames: ['currency'] } }
     const wrapper = mount(CustomSqlEditor, { props: { initialRegistration: initial,
+      prepareDraft: vi.fn(async () => ({ sql: preparedSql, sourceTableName: 'acct' })),
       analyzeSql: analyze, createAdditionalConfiguration: true, canConfigurePartitions: true } })
     await parse(wrapper)
+    analyze.mockResolvedValueOnce({ ...analysis, sql: preparedSql })
+    await wrapper.get('[data-testid="restore-legacy-sql-limit"]').trigger('click')
+    await flushPromises()
     expect(wrapper.get('[data-testid="custom-sql-name"]').attributes('maxlength')).toBe('200')
     await wrapper.get('[data-testid="custom-sql-name"]').setValue('汇总二')
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
     const payload = wrapper.emitted('save').at(-1)[0]
-    expect(payload).toMatchObject({ sourceTableName: 'acct', displayName: '汇总二', createAdditionalConfiguration: true, sql,
-      fieldNames: ['currency', 'total_amt'], resultKeyColumns: ['currency'], sampleLimit: -1, partitionNum: 8, maxPartitionNum: 128, compareLimit: 22 })
+    expect(payload).toMatchObject({ sourceTableName: 'acct', displayName: '汇总二', createAdditionalConfiguration: true, sql: preparedSql,
+      fieldNames: ['currency', 'total_amt'], resultKeyColumns: ['currency'], sampleLimit: -1, partitionNum: 8, maxPartitionNum: 128, compareLimit: null })
     expect(payload).not.toHaveProperty('id')
     expect(payload).not.toHaveProperty('version')
   })
@@ -713,18 +826,19 @@ describe('custom SQL registration editor', () => {
     expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
   })
 
-  it('requires a selected key and validates compare limits and permission-controlled settings', async () => {
+  it('requires a selected key and keeps permission-controlled settings with SQL LIMIT', async () => {
+    const limitedSql = `${sql} ORDER BY currency LIMIT 25`
+    analyze.mockResolvedValue({ ...analysis, sql: limitedSql })
     const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, canConfigurePartitions: true } })
-    await parse(wrapper)
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(limitedSql)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
     expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe(primary.indexName)
     expect(wrapper.get('[data-testid="sql-key-currency"]').element.disabled).toBe(true)
-    await wrapper.get('[data-testid="custom-sql-limit"]').setValue('0')
-    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(true)
-    await wrapper.get('[data-testid="custom-sql-limit"]').setValue('25')
     await wrapper.get('[data-testid="custom-sql-sample"]').setValue('0')
     await wrapper.get('[data-testid="custom-sql-partition"]').setValue('2')
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
-    expect(wrapper.emitted('save')[0][0]).toMatchObject({ compareLimit: 25, sampleLimit: 0, partitionNum: 2 })
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ sql: limitedSql, compareLimit: null, sampleLimit: 0, partitionNum: 2 })
   })
 
   it('blocks edits and duplicate saves while persistence is pending', async () => {
@@ -738,13 +852,16 @@ describe('custom SQL registration editor', () => {
   })
 
   it('saves all custom SQL differences while preserving the source result limit and quantity draft', async () => {
+    const limitedSql = `${sql} ORDER BY currency LIMIT 25`
+    analyze.mockResolvedValue({ ...analysis, sql: limitedSql })
     const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, canConfigurePartitions: true } })
-    await parse(wrapper)
-    await wrapper.get('[data-testid="custom-sql-limit"]').setValue('25')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(limitedSql)
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="custom-sql-sample"]').setValue('900')
     await wrapper.get('[data-testid="custom-sql-sample-mode"]').setValue('ALL')
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
-    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ sampleLimit: -1, compareLimit: 25 })
+    expect(wrapper.emitted('save').at(-1)[0]).toMatchObject({ sql: limitedSql, sampleLimit: -1, compareLimit: null })
     await wrapper.get('[data-testid="custom-sql-sample-mode"]').setValue('LIMITED')
     expect(wrapper.get('[data-testid="custom-sql-sample"]').element.value).toBe('900')
     await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')

@@ -22,9 +22,18 @@ const item = {
   acceptance: '复核执行计划', weeklyNote: '本周核实执行计划',
 }
 const old = { ...item, runId: 11, analysisRevision: 1, currentSource: false, sourceVersion: 1, targetId: 110, weeklyNote: '旧周报' }
-const pending = { ...item, targetId: 121, status: 'PENDING', serviceName: 'loan', abstractHash: 'b'.repeat(64), weeklyNote: null }
+const frequent = { ...item, targetId: 119, serviceName: 'customer', abstractHash: 'd'.repeat(64), abstractSql: 'select name from customers', execCount: 12 }
+const pending = { ...item, targetId: 121, status: 'PENDING', serviceName: 'loan', abstractHash: 'b'.repeat(64), abstractSql: 'select amount from loans', execCount: 8, weeklyNote: null }
+const observation = {
+  observationId: 7, round, serviceName: '', abstractHash: hash, abstractSql: item.abstractSql,
+  sourceLocation: 'account_query.xml', maxTimeMs: 2100, execCount: 1,
+}
+const frequentObservation = {
+  ...observation, observationId: 8, serviceName: frequent.serviceName, abstractHash: frequent.abstractHash,
+  abstractSql: frequent.abstractSql, execCount: frequent.execCount,
+}
 const requests = []
-let wrapper, conflict, noRun, rejectReport
+let wrapper, conflict, noRun, onlyOldRun, rejectReport
 function reply(data, status = 200, message = '') {
   return Promise.resolve({ ok: status === 200, status, json: async () => ({ code: status, message, data }) })
 }
@@ -33,13 +42,28 @@ function serve(path) {
   requests.push(url)
   const q = url.searchParams
   if (url.pathname.endsWith('/slow-sql/rounds')) return reply(['20261120', round])
+  if (url.pathname.endsWith('/ai/observations')) {
+    let row = q.has('abstractHash') ? observation : frequentObservation
+    if (q.get('round') !== round) row = {
+      ...frequentObservation, round: q.get('round'), abstractHash: 'c'.repeat(64), abstractSql: 'select name from earlier_import',
+    }
+    return reply({ total: 1, items: [row], summary: { total: 1, execCount: row.execCount } })
+  }
   if (url.pathname.endsWith('/ai/report')) {
     if (rejectReport) return reply(null, 500, '查询失败')
-    const target = q.get('runId') === '11' ? old : item
-    const rows = noRun ? [] : q.has('abstractHash') || target === old ? [target] : [target, pending]
+    const target = onlyOldRun || q.get('runId') === '11' ? old : item
+    const versions = noRun ? [] : onlyOldRun ? [old] : [item, old]
+    let rows = [target, frequent, pending]
+    if (q.get('ledgerView') === 'true') rows = [frequent, pending]
+    if (q.has('abstractHash') || target === old) rows = [target]
+    if (noRun) rows = []
     return reply({
-      weekStart: q.get('weekStart') || week, rounds: [round], versions: noRun ? [] : [item, old],
-      total: rows.length, items: rows, summary: { analyzed: rows.length ? 1 : 0, pending: rows.length - 1 },
+      weekStart: q.get('weekStart') || week, rounds: [round], versions,
+      total: rows.length, items: rows, summary: {
+        analyzed: rows.filter(row => row.status === 'ANALYZED').length,
+        pending: rows.filter(row => row.status === 'PENDING').length,
+        execCount: rows.reduce((sum, row) => sum + row.execCount, 0),
+      },
     })
   }
   if (url.pathname.endsWith('/slow-sql')) {
@@ -69,19 +93,37 @@ function lastQuery(suffix) { return requests.filter(url => url.pathname.endsWith
 
 beforeEach(() => {
   requests.length = 0
-  conflict = noRun = rejectReport = false
+  conflict = noRun = onlyOldRun = rejectReport = false
   vi.stubGlobal('fetch', vi.fn(serve))
 })
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals() })
 
 describe('慢 SQL 轮次、周报和台账', () => {
-  it('默认按轮次倒序取首项、读取最新版本，并展示尚待回传目标', async () => {
+  it('默认读取最新轮次，已分析行显示建议，尚待回传行只显示采集信息', async () => {
     await mountPage()
     expect(lastQuery('/ai/report').get('round')).toBe(round)
+    expect(lastQuery('/ai/report').get('ledgerView')).toBe('true')
     expect(lastQuery('/ai/report').has('weekStart')).toBe(false)
     expect(lastQuery('/ai/report').has('runId')).toBe(false)
     expect(wrapper.get('.report tbody').text()).toContain('检查索引')
-    expect(wrapper.get('.report tbody').text()).toContain('等待 Agent 上传本条分析结果')
+    const pendingRow = wrapper.findAll('.report tbody tr').find(row => row.text().includes(pending.serviceName))
+    expect(pendingRow.get('summary').text()).toBe(pending.abstractSql)
+    expect(pendingRow.text()).toContain('执行 8 次')
+    expect(pendingRow.text()).not.toMatch(/等待 Agent|待回传|检查索引/)
+  })
+  it('从清单进入指定轮次，切换分析轮次再返回时清单跟随当前选择', async () => {
+    noRun = true
+    await mountPage('dii-slow-sql')
+    await wrapper.get('.slow-wrap select').setValue('20261120')
+    await visibleButton('本轮 AI 分析').trigger('click')
+    await flushPromises()
+    expect(lastQuery('/ai/observations').get('round')).toBe('20261120')
+    await wrapper.get('.report select').setValue(round)
+    await flushPromises()
+    await visibleButton('返回慢 SQL 台账').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.slow-wrap select').element.value).toBe(round)
+    expect(lastQuery('/slow-sql').get('round')).toBe(round)
   })
   it('管理周报按周一查询，选择旧版本时显示旧快照且不能回查新台账', async () => {
     await mountPage()
@@ -89,6 +131,7 @@ describe('慢 SQL 轮次、周报和台账', () => {
     await flushPromises()
     expect(lastQuery('/ai/report').get('weekStart')).toBe(week)
     expect(lastQuery('/ai/report').has('round')).toBe(false)
+    expect(lastQuery('/ai/report').has('ledgerView')).toBe(false)
     await wrapper.get('input[type=date]').setValue('2026-11-27')
     await flushPromises()
     expect(lastQuery('/ai/report').get('weekStart')).toBe(week)
@@ -132,12 +175,63 @@ describe('慢 SQL 轮次、周报和台账', () => {
     noRun = true
     await visibleButton('查看 AI 建议').trigger('click')
     await flushPromises()
-    expect(Object.fromEntries(lastQuery('/ai/report'))).toMatchObject({ round, abstractHash: hash, serviceName: '' })
-    expect(wrapper.get('.report').text()).toContain('slow-sql-round-report')
+    expect(Object.fromEntries(lastQuery('/ai/report'))).toMatchObject({ round, abstractHash: hash, serviceName: '', ledgerView: 'true' })
+    expect(Object.fromEntries(lastQuery('/ai/observations'))).toMatchObject({ round, abstractHash: hash, serviceName: '' })
+    expect(wrapper.get('.report tbody').text()).toContain(observation.abstractSql)
+    expect(wrapper.get('.report tbody').text()).toContain('执行 1 次')
+    expect(wrapper.get('.report thead').text()).not.toContain('分析状态')
+    expect(wrapper.get('.report').text()).not.toMatch(/未分析|slow-sql-round-report/)
     rejectReport = true
     await visibleButton('刷新').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role=alert]').text()).toContain('查询失败')
+    expect(wrapper.get('.report tbody').text()).toContain(observation.abstractSql)
+    expect(wrapper.get('.report thead').text()).not.toContain('分析状态')
+    expect(wrapper.get('.report tbody').text()).not.toContain('分析状态未知')
+  })
+  it('重导后默认显示当前轮次的采集记录，显式选旧版本仍显示快照', async () => {
+    onlyOldRun = true
+    await mountPage()
+    expect(wrapper.get('.report tbody').text()).toContain(frequentObservation.abstractSql)
+    expect(wrapper.get('.report tbody').text()).not.toContain(item.recommendation)
+    await wrapper.findAll('.report select')[1].setValue('11')
+    await flushPromises()
+    expect(lastQuery('/ai/report').get('runId')).toBe('11')
+    expect(lastQuery('/ai/report').has('ledgerView')).toBe(false)
+    expect(wrapper.get('.report tbody').text()).toContain(old.abstractSql)
+    expect(wrapper.get('.report tbody').text()).toContain(old.recommendation)
+    expect(wrapper.get('.report tbody').text()).not.toContain(observation.sourceLocation)
+  })
+  it('周报读取失败时不把当前轮次的采集行当成周报', async () => {
+    await mountPage()
+    rejectReport = true
+    await visibleButton('管理周报').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.report [role=alert]').text()).toContain('查询失败')
+    expect(wrapper.find('.report tbody').exists()).toBe(false)
+  })
+  it('切换轮次后忽略较晚返回的上一轮明细', async () => {
+    noRun = true
+    await mountPage()
+    let release
+    const delayed = new Promise(resolve => { release = resolve })
+    vi.mocked(fetch).mockImplementation(path => {
+      const url = new URL(path, 'http://fixture.invalid')
+      const response = serve(path)
+      if (url.pathname.endsWith('/ai/observations') && url.searchParams.get('round') === round) {
+        return delayed.then(() => response)
+      }
+      return response
+    })
+    await visibleButton('刷新').trigger('click')
+    await flushPromises()
+    await wrapper.get('.report select').setValue('20261120')
+    await flushPromises()
+    expect(wrapper.get('.report tbody').text()).toContain('select name from earlier_import')
+    release()
+    await flushPromises()
+    expect(wrapper.get('.report tbody').text()).not.toContain(frequentObservation.abstractSql)
+    expect(wrapper.get('.report tbody').text()).toContain('select name from earlier_import')
   })
   it('历史巡检保留查询且不出现批量触发按钮', async () => {
     await mountPage('dii-tasks')

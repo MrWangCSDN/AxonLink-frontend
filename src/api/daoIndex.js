@@ -589,6 +589,11 @@ export function getSlowSqlAiReport(params = {}) {
   return request(`${PREFIX}/slow-sql/ai/report${toQuery(params, ['serviceName'])}`)
 }
 
+/** 当前批次的导入明细，包含尚未进入分析版本的 SQL 和低频记录。 */
+export function getSlowSqlRoundObservations(params) {
+  return request(`${PREFIX}/slow-sql/ai/observations${toQuery(params, ['serviceName'])}`)
+}
+
 /** 慢SQL领域下拉（中文领域） */
 export function listSlowSqlDomains() {
   return request(`${PREFIX}/slow-sql/domains`)

@@ -10,6 +10,7 @@
       <div class="slow-tb-left">
         <input v-model="keyword" class="slow-input" style="flex:1;min-width:200px" placeholder="搜索 抽象SQL / 微服务 / 来源文件" @keyup.enter="page = 0; reload()" />
         <select v-model="roundSel" class="slow-select" @change="page = 0; reload()">
+          <option v-if="roundSel && !rounds.includes(roundSel)" :value="roundSel">{{ roundSel }}</option>
           <option v-for="r in roundsDesc" :key="r" :value="r">{{ r }}</option>
         </select>
         <!-- 状态合一：互斥后一条 SQL 只在一条路线上；映射回原两参数，后端不变 -->
@@ -319,7 +320,7 @@ const props = defineProps({
   env: { type: String, default: 'uat' },
   filter: { type: Object, default: () => ({}) },   // { myApprovalTodo } —— 铃铛慢SQL待办跳来
 })
-const emit = defineEmits(['update:env', 'clear-todo-filter', 'open-ai-report'])
+const emit = defineEmits(['update:env', 'update:round', 'clear-todo-filter', 'open-ai-report'])
 const target = computed(() => props.filter?.target)
 
 const items = ref([]); const total = ref(0); const loading = ref(false); const errorMsg = ref('')
@@ -331,7 +332,8 @@ const curApprover = ref('')
 // v3：每页条数可选（20/50/100），服务端分页
 const domains = ref([]); const bizTypes = ref([]); const page = ref(0); const pageSize = ref(50)
 // v2：轮次（后端升序返回；下拉倒序展示，默认选最新一轮）
-const rounds = ref([]); const roundSel = ref('')
+const rounds = ref([]); const roundSel = ref(props.filter?.target?.round || props.filter?.round || '')
+watch(roundSel, round => emit('update:round', round), { immediate: true })
 const roundsDesc = computed(() => rounds.value.slice().reverse())
 // 仅「最新一轮」可改「已优化」；选中历史轮次时按钮隐藏（只读）。后端升序返回，末位=最新。
 const isLatestRound = computed(() =>
@@ -410,7 +412,11 @@ async function reload() {
 function clearTodo() { emit('clear-todo-filter') }
 // filter 变化（铃铛跳来 / 清除）→ 重新加载（组件 v-show 常驻不会重挂载）
 watch(() => props.filter, (next, old) => {
-  if (next?.myApprovalTodo || old?.myApprovalTodo) page.value = 0
+  const requestedRound = next?.target?.round ?? next?.round
+  if (requestedRound !== undefined) {
+    roundSel.value = requestedRound || rounds.value[rounds.value.length - 1] || ''
+  }
+  if (requestedRound !== undefined || old?.target || next?.myApprovalTodo || old?.myApprovalTodo) page.value = 0
   reload()
 }, { deep: true })
 
@@ -423,7 +429,7 @@ onMounted(async () => {
   // v2：拉轮次列表（后端升序），默认选最新一轮（末位）
   try {
     rounds.value = await listSlowSqlRounds()
-    if (rounds.value.length > 0) roundSel.value = rounds.value[rounds.value.length - 1]
+    if (!roundSel.value && rounds.value.length > 0) roundSel.value = rounds.value[rounds.value.length - 1]
   } catch { /* ignore */ }
   try { const u = await getCurrentUser(); if (u?.username) currentUser.value = u.username } catch { /* ignore */ }
   try {

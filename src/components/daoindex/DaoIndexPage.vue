@@ -14,9 +14,10 @@
     <SlowSqlAiReport
       v-if="currentPage === 'dii-sqls'"
       :initial-filter="reportFilter"
+      @update:round="reportRound = $event"
       @open-history="openHistory"
       @open-ledger="openLedger"
-      @back-to-slow="emit('navigate-page', 'dii-slow-sql')"
+      @back-to-slow="openSlowRound"
     />
     <DaoSqlList
       v-if="currentPage === 'dii-inspection-sqls'"
@@ -59,6 +60,7 @@
       v-show="currentPage === 'dii-slow-sql'"
       :env="env"
       :filter="slowListFilter"
+      @update:round="ledgerRound = $event"
       @open-ai-report="openAiReport"
       @update:env="env = $event"
       @clear-todo-filter="slowListFilter = {}"
@@ -99,6 +101,8 @@ const sqlWhitelistFilter = ref({})
 // 慢SQL 列表筛选（铃铛「慢SQL待办」跳来时 = 我的待审）
 const slowListFilter = ref({})
 const reportFilter = ref({})
+const ledgerRound = ref('')
+const reportRound = ref('')
 
 function openAiReport(filter) {
   reportFilter.value = filter
@@ -110,8 +114,25 @@ function openLedger(target) {
   emit('navigate-page', 'dii-slow-sql')
 }
 
+function openSlowRound(round) {
+  slowListFilter.value = { round }
+  emit('navigate-page', 'dii-slow-sql')
+}
+
 watch(() => props.currentPage, (page, previous) => {
-  if (previous === 'dii-sqls' && page !== previous) reportFilter.value = {}
+  // 侧栏直切只传轮次；页面内的单条跳转已携带 SQL、分析版本等精确定位条件。
+  if (previous === 'dii-slow-sql') {
+    if (page === 'dii-sqls' && !reportFilter.value.round) {
+      reportFilter.value = { round: ledgerRound.value }
+    }
+    if (Object.keys(slowListFilter.value).length) slowListFilter.value = {}
+  }
+  if (previous === 'dii-sqls') {
+    if (page === 'dii-slow-sql' && !Object.keys(slowListFilter.value).length) {
+      slowListFilter.value = { round: reportRound.value }
+    }
+    reportFilter.value = {}
+  }
 })
 
 function openHistory() {

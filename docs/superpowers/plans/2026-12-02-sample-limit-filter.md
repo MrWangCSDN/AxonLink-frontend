@@ -43,18 +43,21 @@
 
 **Interfaces:** 四个原POST search/header-filter-options接口可选 `sampleLimits`；保留旧构造器。
 
-- [ ] 先写DTO整数边界、当前/历史多选及分页计数、自排除、其它列联动、元数据透传测试并观察RED。
-- [ ] 用既有反序列化器校验数组，透传条件并使用 `COALESCE(sample_limit,100)`；读取NULL回退100。
-- [ ] 运行针对性和相关回放数据库比对测试并提交。
+- [x] 先写DTO整数边界、当前/历史多选及分页计数、自排除、其它列联动、元数据透传测试并观察RED。
+- [x] 用既有反序列化器校验数组，透传条件并使用 `COALESCE(sample_limit,100)`；读取NULL回退100。
+- [x] 运行针对性和相关回放数据库比对测试并提交。
 
 ### Task 3: 联动验证与交付
 
-- [ ] 独立审查前后端差异，验证真实页面筛选操作。
-- [ ] 运行前端构建及后端相关检查；检查diff无空白错误。
-- [ ] 按用户既有授权提交并推送两个仓库main；确认远端包含本轮提交。
+- [x] 独立审查前后端差异，验证真实页面筛选操作。
+- [x] 运行前端构建及后端相关检查；检查diff无空白错误。
+- [x] 按用户既有授权提交并推送两个仓库main；确认远端包含本轮提交。
 
 ## 执行记录
 
 - 基线：前端Page 107/107；后端DAO/版本DAO/最大分区契约38/38。
 - canonical设计gate已完成；后端由sample_filter_backend并行实施，前端由root实施。
 - Task 1完成：RED新增2项均因无sampleLimit筛选入口失败；GREEN Page 109/109，完整前端44文件1015/1015，日志 `/tmp/axon-sample-filter-fe-{red,green,full}.log`。
+- Task 2完成：后端新增9项先RED；最终dbcompare 41类554项，551通过、3项既有专用MySQL环境门禁跳过（ConfigurationsMysqlTest两项，CodeAllocatorMysqlTest一项），无失败/错误。日志 `/tmp/axon-sample-filter-{red,dbcompare}.log`。
+- Task 3完成：独立审查无生产缺陷；前端构建通过；真实Vue UI验证多选、联合筛选、分页、清空和重置，控制台错误0（API使用演示数据）。证据 `output/playwright/sample-limit-filter.{png,txt}`。
+- 已推送main：前端功能提交 `17fe024`，后端提交 `53d3e4c`；未执行内网部署。

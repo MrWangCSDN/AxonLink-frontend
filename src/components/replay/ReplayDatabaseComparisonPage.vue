@@ -33,7 +33,6 @@
               >
                 <span>{{ column.label }}</span>
                 <button
-                  v-if="column.key !== 'sampleLimit'"
                   type="button"
                   class="replay-header-filter-button"
                   data-testid="database-comparison-header-filter"
@@ -1095,6 +1094,7 @@ const goToPage = async nextPage => {
 const filterKeyMap = {
   tableName: 'tableName', domain: 'domainName', fields: 'fieldName',
   queryCondition: 'whereCondition',
+  sampleLimit: 'sampleLimit',
   maxPartitionNum: 'maxPartitionNum',
   reviser: 'reviser', groupOwner: 'groupOwner', date: 'registeredDate',
 }
@@ -1111,6 +1111,7 @@ const criteria = () => {
     tableNames: tableFilters.filter(value => !METADATA_STATUS_BY_LABEL[value]),
     fieldNames: filters.fields || [],
     whereConditionValues: filters.queryCondition || [],
+    ...(filters.sampleLimit?.length ? { sampleLimits: filters.sampleLimit.map(Number) } : {}),
     ...(filters.maxPartitionNum?.length ? { maxPartitionNums: filters.maxPartitionNum.map(Number) } : {}),
     domains: filters.domain || [],
     reviserEmpNos: filters.reviser || [],

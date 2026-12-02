@@ -891,6 +891,97 @@ describe('ReplayDatabaseComparisonPage', () => {
     expect(comparisonApi.searchRegistrations).toHaveBeenLastCalledWith(expect.objectContaining({ maxPartitionNums: [100] }))
   })
 
+  it('filters sample limits with numeric values including all differences and zero', async () => {
+    useRealMode([registrationRow])
+    comparisonApi.loadHeaderFilterOptions.mockResolvedValue({
+      options: [
+        { value: '-1', label: '全量', count: 1 },
+        { value: '0', label: '0', count: 1 },
+        { value: '100', label: '100', count: 1 },
+        { value: '1000', label: '1000', count: 1 },
+      ], matchedRegistrationCount: 4,
+    })
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-filter-key="sampleLimit"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.loadHeaderFilterOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetColumn: 'sampleLimit',
+    }))
+    expect(wrapper.get('[data-testid="header-filter-panel"]').text()).toContain('全量')
+    for (const option of wrapper.findAll('[data-testid="header-filter-option"]')) {
+      await option.get('input').setValue(true)
+    }
+    await wrapper.get('[data-testid="apply-header-filter"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.searchRegistrations).toHaveBeenLastCalledWith(expect.objectContaining({
+      sampleLimits: [-1, 0, 100, 1000],
+    }))
+    expect(wrapper.get('[data-filter-key="sampleLimit"]').classes()).toContain('active')
+
+    await wrapper.get('[data-filter-key="sampleLimit"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="header-filter-search"]').setValue('全量')
+    await wrapper.get('[aria-label="查询筛选选项"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.loadHeaderFilterOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetColumn: 'sampleLimit', keyword: '全量', sampleLimits: [-1, 0, 100, 1000],
+    }))
+    expect(wrapper.findAll('[data-testid="header-filter-option"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="header-filter-option"]').text()).toContain('全量')
+  })
+
+  it('preserves sample filters with other columns and paging and clears only the chosen column', async () => {
+    useRealMode([registrationRow])
+    comparisonApi.searchRegistrations.mockResolvedValue({ items: [registrationRow], total: 125 })
+    comparisonApi.loadHeaderFilterOptions.mockImplementation(async ({ targetColumn }) => ({
+      options: targetColumn === 'sampleLimit'
+        ? [{ value: '0', label: '0', count: 125 }]
+        : [{ value: '存款组', label: '存款组', count: 125 }],
+      matchedRegistrationCount: 125,
+    }))
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="next-page"]').trigger('click')
+    await flushPromises()
+    for (const key of ['sampleLimit', 'domain']) {
+      await wrapper.get(`[data-filter-key="${key}"]`).trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-testid="header-filter-option"] input').setValue(true)
+      await wrapper.get('[data-testid="apply-header-filter"]').trigger('click')
+      await flushPromises()
+    }
+    expect(comparisonApi.loadHeaderFilterOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetColumn: 'domainName', sampleLimits: [0],
+    }))
+    expect(comparisonApi.searchRegistrations).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 0, sampleLimits: [0], domains: ['存款组'],
+    }))
+    await wrapper.get('[data-testid="next-page"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.searchRegistrations).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 1, sampleLimits: [0], domains: ['存款组'],
+    }))
+    await wrapper.get('[data-testid="page-size"]').setValue('100')
+    await flushPromises()
+    expect(comparisonApi.searchRegistrations).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 0, size: 100, sampleLimits: [0], domains: ['存款组'],
+    }))
+
+    await wrapper.get('[data-filter-key="sampleLimit"]').trigger('click')
+    await flushPromises()
+    const clear = wrapper.findAll('button').find(button => button.text() === '清空筛选')
+    await clear.trigger('click')
+    await flushPromises()
+    expect(comparisonApi.searchRegistrations.mock.lastCall[0]).not.toHaveProperty('sampleLimits')
+    expect(comparisonApi.searchRegistrations.mock.lastCall[0].domains).toEqual(['存款组'])
+    expect(wrapper.get('[data-filter-key="sampleLimit"]').classes()).not.toContain('active')
+    await wrapper.get('[data-testid="reset-filters"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.searchRegistrations.mock.lastCall[0].domains).toEqual([])
+    expect(comparisonApi.searchRegistrations.mock.lastCall[0]).not.toHaveProperty('sampleLimits')
+  })
+
   it.each([false, true])('maps the existing permission to sample limit editing and ignores partition input (%s)', async allowed => {
     useRealMode([registrationRow])
     comparisonApi.loadOptions.mockResolvedValue({ canConfigurePartitions: allowed })

@@ -11,7 +11,7 @@
           <option value="">最新业务批次</option>
           <option v-for="batch in batches" :key="batch" :value="batch">{{ batch }}</option>
         </select>
-        <p id="database-report-scope" class="report-scope">导出所选批次的完整领域汇总，不受清单分页和筛选条件影响。字段总数取本批次关联的登记历史版本，未关联历史版本的旧批次沿用当前登记数据。问题类型按数据库实际数据统计，Excel 中附有统计口径说明。</p>
+        <p id="database-report-scope" class="report-scope">导出所选批次的完整领域汇总，不受清单分页和筛选条件影响。字段总数取本批次关联的登记历史版本，未关联历史版本的旧批次沿用当前登记数据。问题总数、未处理、各类问题及排查进度仅统计所选批次存在正差异、当前缺陷修复日期为空且参与比对的问题；未填问题类型计入未处理，问题总数等于未处理与各类问题数量之和。上一批遗留沿用上述范围，并要求两批均存在正差异。Excel 中附有统计口径说明。</p>
         <p v-if="optionsLoading" role="status" data-testid="report-options-loading">正在读取可导出批次…</p>
         <div v-if="optionsError" class="report-error" role="alert" data-testid="report-options-error">
           <p>{{ optionsError }}</p><button type="button" data-testid="report-options-retry" @click="loadOptions">重试读取批次</button>

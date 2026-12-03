@@ -571,11 +571,11 @@ async function submitImport(){
   }
 }
 const editRow=ref(null),saving=ref(false),editError=ref(''),draft=reactive({version:0,issueStatus:'',issueType:'',cooperationPersonUsername:'',initialAnalysis:'',finalSolution:'',remark:''})
-const manualStatuses=['打开','无需处理','延后修复','修复待验证'],noActionTypes=['不参与比对','设计差异问题','合理差异']
+const manualStatuses=['打开','无需处理','延后修复','修复待验证'],noActionTypes=['设计差异问题']
+const retiredIssueTypes=new Set(['不参与比对','修改比对规则','合理差异'])
 const editableStatuses=computed(()=>editRow.value?.issueStatus==='重新打开'?manualStatuses.filter(s=>s!=='打开'):manualStatuses)
-const editableTypes=computed(()=>options.issueTypes.filter(value=>draft.issueStatus==='无需处理'
-  ? noActionTypes.includes(value)
-  : value!=='不参与比对'&&(value!=='合理差异'||draft.issueStatus==='打开')))
+const editableTypes=computed(()=>options.issueTypes.filter(value=>!retiredIssueTypes.has(value)
+  &&(draft.issueStatus!=='无需处理'||noActionTypes.includes(value))))
 const typeSelectionMessage=computed(()=>draft.issueStatus==='无需处理'?`无需处理的问题类型请选择：${noActionTypes.join('、')}`:'请选择问题类型')
 const collaboratorText=ref(''),selectedCollaboratorText=ref(''),collaborators=ref([]),collaboratorLoading=ref(false)
 const editMailStatus = ref({ recipients: [] })

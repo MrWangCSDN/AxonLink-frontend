@@ -14,9 +14,9 @@ vi.mock('../../utils/replayReleaseTime.js', async importOriginal => ({
   ...await importOriginal(), readImportBatch: vi.fn().mockResolvedValue(''),
 }))
 const row={id:1,version:0,issueId:'koba_off_sheet_acct-dtl_sn',tableName:'koba_off_sheet_acct',tableComment:'表外账户',domain:'贷款组',owner:'张三(c-zhangs3)',technologyOwnerDisplay:'科技甲(100001)',issueLevel:'字段级',fieldName:'dtl_sn',differenceCount:2,batchNo:'DB20261012-01',issueStatus:'新建',issueType:'',cooperationPersonUsername:'',initialAnalysis:'',finalSolution:'',remark:'',canEdit:true,canReview:false}
-const currentIssueTypes=['不参与比对','修改比对规则','迁移数据问题','联机代码问题','设计差异问题','合理差异','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
-const actionableIssueTypes=['修改比对规则','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
-const actionableOnlyIssueTypes=['修改比对规则','迁移数据问题','联机代码问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
+const currentIssueTypes=['迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
+const actionableIssueTypes=['迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
+const actionableOnlyIssueTypes=['迁移数据问题','联机代码问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
 const latestRegistrationVersion={versionNo:'20261105-100000',generatedName:'张三',generatedAt:'2026-11-05T10:00:00',tableCount:12,fieldCount:345,latest:true}
 const oldRegistrationVersion={versionNo:'20261001-090000',generatedName:'李四',generatedAt:'2026-10-01T09:00:00',tableCount:8,fieldCount:123,latest:false}
 async function selectImportFile(wrapper, batch='DB20261015-01') {
@@ -262,7 +262,7 @@ describe('ReplayDatabaseIssuePage',()=>{
   })
   it('only offers edit and tracking actions even for authorized reviewed or pending issues',async()=>{
     api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'无需处理',reviewStatus:'待审核',canReview:true},{...row,id:2,issueStatus:'无需处理',reviewStatus:'已审核',canReview:true}],total:2})
-    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:['合理差异'],reviewableDomains:['贷款组']})
+    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:['设计差异问题'],reviewableDomains:['贷款组']})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     expect(w.findAll('th').map(h=>h.text())).toContain('审核状态')
     for(const tr of w.findAll('tbody tr')) expect(tr.find('.row-actions').findAll('button').map(button=>button.text())).toEqual(['编辑','问题跟踪'])
@@ -482,6 +482,20 @@ describe('ReplayDatabaseIssuePage',()=>{
     expect(api.listDatabaseIssues).toHaveBeenLastCalledWith({offset:0,limit:50})
     expect(w.get('[data-testid="header-filter-issueLevel"]').classes()).not.toContain('active');w.unmount()
   })
+  it('filters by the merged design category using the current ten-category server results',async()=>{
+    api.getDatabaseIssueFilterOptions.mockResolvedValue({items:currentIssueTypes.map(value=>({value,count:2})),candidateCount:10,matchedIssueCount:20,truncated:false})
+    const w=mount(ReplayDatabaseIssuePage);await flushPromises()
+    try {
+      await w.get('[data-testid="header-filter-issueType"]').trigger('click');await flushPromises()
+      const choices=w.findAll('.replay-header-filter-options input')
+      expect(choices).toHaveLength(10)
+      const labels=w.get('.replay-header-filter-options').text()
+      for(const retired of ['不参与比对','修改比对规则','合理差异'])expect(labels).not.toContain(retired)
+      await choices[2].setValue(true)
+      await w.get('[data-testid="apply-header-filter"]').trigger('click');await flushPromises()
+      expect(api.listDatabaseIssues).toHaveBeenLastCalledWith({issueTypes:['设计差异问题'],offset:0,limit:50})
+    } finally {w.unmount()}
+  })
   it('loads full candidate counts excluding its own column and preserves draft choices during search',async()=>{
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     await w.get('[data-testid="header-filter-domain"]').trigger('click');await flushPromises()
@@ -549,7 +563,7 @@ describe('ReplayDatabaseIssuePage',()=>{
   })
   it('keeps editing disabled after catalog failure and enables it after a successful refresh',async()=>{
     api.getDatabaseIssueOptions.mockRejectedValueOnce(new Error('问题类型读取失败，请刷新重试'))
-    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'无需处理',issueType:'不参与比对'}],total:1})
+    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'无需处理',issueType:'设计差异问题'}],total:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       expect(w.get('[data-testid="edit-1"]').element.disabled).toBe(true)
@@ -558,7 +572,7 @@ describe('ReplayDatabaseIssuePage',()=>{
       await w.get('[aria-label="刷新清单"]').trigger('click');await flushPromises()
       expect(w.get('[data-testid="edit-1"]').element.disabled).toBe(false)
       await w.get('[data-testid="edit-1"]').trigger('click')
-      expect(w.get('[data-testid="edit-type"]').element.value).toBe('不参与比对')
+      expect(w.get('[data-testid="edit-type"]').element.value).toBe('设计差异问题')
     } finally { w.unmount() }
   })
   it.each(['新建','打开','重新打开','延后修复','修复待验证'])('saves the parameter issue type from the catalog for %s issues',async(issueStatus)=>{
@@ -582,90 +596,56 @@ describe('ReplayDatabaseIssuePage',()=>{
       await w.get('[data-testid="edit-1"]').trigger('click')
       await w.get('[data-testid="edit-status"]').setValue(issueStatus)
       const picker=w.get('[data-testid="edit-type"]')
-      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(issueStatus==='打开'
-        ? ['','修改比对规则','迁移数据问题','联机代码问题','设计差异问题','合理差异','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题']
-        : ['','修改比对规则','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题'])
+      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(['','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题'])
       await picker.setValue(issueType)
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
       expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus,issueType}))
       expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)
     } finally { w.unmount() }
   })
-  it('saves reasonable differences as open without losing the analysis or other draft fields',async()=>{
-    const existing={...row,issueStatus:'打开',issueType:'联机代码问题',initialAnalysis:'已确认差异来源',finalSolution:'继续跟踪',remark:'保留备注'}
+  it.each(['不参与比对','修改比对规则','合理差异'].flatMap(issueType=>['新建','打开','重新打开','延后修复','修复待验证','无需处理'].map(issueStatus=>({issueType,issueStatus}))))('requires reselecting merged type $issueType for $issueStatus even with an old backend catalog',async({issueType,issueStatus})=>{
+    const existing={...row,issueStatus,issueType,initialAnalysis:'保留初步分析',finalSolution:'保留最终方案',remark:'保留备注'}
+    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:['不参与比对','修改比对规则','合理差异',...currentIssueTypes]})
     api.listDatabaseIssues.mockResolvedValue({items:[existing],total:1})
-    api.updateDatabaseIssue.mockResolvedValue({...existing,issueType:'合理差异',version:1})
+    api.updateDatabaseIssue.mockResolvedValue({...existing,issueType:'设计差异问题',version:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       await w.get('[data-testid="edit-1"]').trigger('click')
       const picker=w.get('[data-testid="edit-type"]')
+      expect(picker.element.value).toBe('')
       const choices=picker.findAll('option').map(option=>option.element.value)
-      expect(choices).toContain('合理差异')
-      expect(choices).not.toContain('不参与比对')
+      for(const retired of ['不参与比对','修改比对规则','合理差异'])expect(choices).not.toContain(retired)
       expect(choices).toContain('设计差异问题')
-      await picker.setValue('合理差异')
-      await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
-      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus:'打开',issueType:'合理差异',initialAnalysis:'已确认差异来源',finalSolution:'继续跟踪',remark:'保留备注'}))
-      expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)
-    } finally {w.unmount()}
-  })
-  it('restores an open reasonable difference and retains it when switching between open and no action',async()=>{
-    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'打开',issueType:'合理差异'}],total:1})
-    const w=mount(ReplayDatabaseIssuePage);await flushPromises()
-    try {
-      await w.get('[data-testid="edit-1"]').trigger('click')
-      const picker=w.get('[data-testid="edit-type"]'),status=w.get('[data-testid="edit-status"]')
-      expect(picker.element.value).toBe('合理差异')
-      expect(w.find('[data-testid="edit-modal"] [role="alert"]').exists()).toBe(false)
-      await status.setValue('无需处理')
-      expect(picker.element.value).toBe('合理差异')
-      await status.setValue('打开')
-      expect(picker.element.value).toBe('合理差异')
-    } finally {w.unmount()}
-  })
-  it.each(['延后修复','修复待验证'])('clears the open reasonable difference when selecting incompatible status %s',async(issueStatus)=>{
-    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'打开',issueType:'合理差异'}],total:1})
-    const w=mount(ReplayDatabaseIssuePage);await flushPromises()
-    try {
-      await w.get('[data-testid="edit-1"]').trigger('click')
-      expect(w.get('[data-testid="edit-type"]').element.value).toBe('合理差异')
-      await w.get('[data-testid="edit-status"]').setValue(issueStatus)
-      expect(w.get('[data-testid="edit-type"]').element.value).toBe('')
-      expect(w.get('[data-testid="edit-type"]').findAll('option').map(option=>option.element.value)).not.toContain('合理差异')
+      expect(w.get('[data-testid="edit-modal"] [role="alert"]').text()).toContain(issueType)
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
       expect(api.updateDatabaseIssue).not.toHaveBeenCalled()
-    } finally {w.unmount()}
+      expect(w.get('[data-testid="edit-analysis"]').element.value).toBe('保留初步分析')
+      await picker.setValue('设计差异问题')
+      await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
+      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus,issueType:'设计差异问题',initialAnalysis:'保留初步分析',finalSolution:'保留最终方案',remark:'保留备注'}))
+      expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)
+    } finally { w.unmount() }
   })
-  it.each(['新建','重新打开'])('keeps reasonable differences unavailable for existing %s status',async(issueStatus)=>{
-    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus}],total:1})
-    const w=mount(ReplayDatabaseIssuePage);await flushPromises()
-    try {
-      await w.get('[data-testid="edit-1"]').trigger('click')
-      expect(w.get('[data-testid="edit-type"]').findAll('option').map(option=>option.element.value)).not.toContain('合理差异')
-    } finally {w.unmount()}
-  })
-  it.each(['不参与比对','设计差异问题','合理差异'])('only offers the three no-action types and saves an explicit choice of %s',async(issueType)=>{
-    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:currentIssueTypes})
-    api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'无需处理',issueType,version:1})
+  it('only offers the design difference for no-action issues and requires an explicit selection',async()=>{
+    api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'无需处理',issueType:'设计差异问题',version:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       await w.get('[data-testid="edit-1"]').trigger('click')
       await w.get('[data-testid="edit-status"]').setValue('无需处理')
       const picker=w.get('[data-testid="edit-type"]')
-      expect(picker.findAll('option').map(o=>o.element.value)).toEqual(['','不参与比对','设计差异问题','合理差异'])
+      expect(picker.findAll('option').map(o=>o.element.value)).toEqual(['','设计差异问题'])
       expect(picker.element.value).toBe('')
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
       expect(api.updateDatabaseIssue).not.toHaveBeenCalled()
-      expect(w.get('[data-testid="edit-modal"] [role="alert"]').text()).toContain('不参与比对、设计差异问题、合理差异')
-      await picker.setValue(issueType)
+      expect(w.get('[data-testid="edit-modal"] [role="alert"]').text()).toBe('无需处理的问题类型请选择：设计差异问题')
+      await picker.setValue('设计差异问题')
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
-      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({issueStatus:'无需处理',issueType}))
+      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({issueStatus:'无需处理',issueType:'设计差异问题'}))
       expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)
     } finally { w.unmount() }
   })
   it.each(['合理差异问题','规则性差异问题','规则性差异','规则差异','外围问题'])('requires reselecting incompatible no-action type %s without losing human fields',async(issueType)=>{
     const legacy={...row,issueStatus:'无需处理',issueType,initialAnalysis:'保留初步分析',finalSolution:'保留最终方案',remark:'保留备注'}
-    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:currentIssueTypes})
     api.listDatabaseIssues.mockResolvedValue({items:[legacy],total:1})
     api.updateDatabaseIssue.mockResolvedValue({...legacy,issueType:'设计差异问题',version:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
@@ -673,7 +653,7 @@ describe('ReplayDatabaseIssuePage',()=>{
       await w.get('[data-testid="edit-1"]').trigger('click')
       expect(w.get('[data-testid="edit-type"]').element.value).toBe('')
       expect(w.get('[data-testid="edit-modal"] [role="alert"]').text()).toContain(issueType)
-      expect(w.get('[data-testid="edit-modal"] [role="alert"]').text()).toContain('不参与比对、设计差异问题、合理差异')
+      expect(w.get('[data-testid="edit-modal"] [role="alert"]').text()).toContain('无需处理的问题类型请选择：设计差异问题')
       await w.get('[data-testid="save-edit"]').trigger('click')
       expect(api.updateDatabaseIssue).not.toHaveBeenCalled()
       expect(w.get('[data-testid="edit-analysis"]').element.value).toBe('保留初步分析')
@@ -681,19 +661,6 @@ describe('ReplayDatabaseIssuePage',()=>{
       expect(w.find('[data-testid="edit-modal"] [role="alert"]').exists()).toBe(false)
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
       expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({issueStatus:'无需处理',issueType:'设计差异问题',initialAnalysis:'保留初步分析',finalSolution:'保留最终方案',remark:'保留备注'}))
-    } finally { w.unmount() }
-  })
-  it.each(['不参与比对','设计差异问题','合理差异'])('retains an existing valid no-action choice of %s on edit',async(issueType)=>{
-    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:currentIssueTypes})
-    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'无需处理',issueType}],total:1})
-    api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'无需处理',issueType,version:1})
-    const w=mount(ReplayDatabaseIssuePage);await flushPromises()
-    try {
-      await w.get('[data-testid="edit-1"]').trigger('click')
-      expect(w.get('[data-testid="edit-type"]').element.value).toBe(issueType)
-      expect(w.find('[data-testid="edit-modal"] [role="alert"]').exists()).toBe(false)
-      await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
-      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({issueType}))
     } finally { w.unmount() }
   })
   it('retains a design difference across every manually selected status and saves the final draft',async()=>{
@@ -713,32 +680,33 @@ describe('ReplayDatabaseIssuePage',()=>{
       expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus:'修复待验证',issueType:'设计差异问题',initialAnalysis:'保留初步分析',finalSolution:'保留最终方案',remark:'保留备注'}))
     } finally { w.unmount() }
   })
-  it.each(['新建','重新打开'])('retains the design difference option for existing automatic status %s',async(issueStatus)=>{
-    api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus,issueType:'设计差异问题'}],total:1})
+  it.each(['新建','打开','重新打开','延后修复','修复待验证','无需处理'])('retains and saves the design difference for existing %s status',async(issueStatus)=>{
+    const existing={...row,issueStatus,issueType:'设计差异问题'}
+    api.listDatabaseIssues.mockResolvedValue({items:[existing],total:1})
+    api.updateDatabaseIssue.mockResolvedValue({...existing,version:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       await w.get('[data-testid="edit-1"]').trigger('click')
       const picker=w.get('[data-testid="edit-type"]')
       expect(picker.element.value).toBe('设计差异问题')
-      expect(picker.findAll('option').map(option=>option.element.value)).toContain('设计差异问题')
-      expect(picker.findAll('option').map(option=>option.element.value)).not.toContain('合理差异')
-      expect(picker.findAll('option').map(option=>option.element.value)).not.toContain('不参与比对')
+      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(issueStatus==='无需处理'
+        ? ['','设计差异问题']
+        : ['','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题'])
       expect(w.find('[data-testid="edit-modal"] [role="alert"]').exists()).toBe(false)
-      expect(api.updateDatabaseIssue).not.toHaveBeenCalled()
+      await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
+      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus,issueType:'设计差异问题'}))
     } finally { w.unmount() }
   })
-  it('only offers no-action types present in the backend catalog',async()=>{
-    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:['迁移数据问题','合理差异']})
-    api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'无需处理',issueType:'合理差异',version:1})
+  it('does not invent a no-action type absent from the backend catalog',async()=>{
+    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:['迁移数据问题','合理差异','不参与比对']})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       await w.get('[data-testid="edit-1"]').trigger('click')
       await w.get('[data-testid="edit-status"]').setValue('无需处理')
-      const picker=w.get('[data-testid="edit-type"]')
-      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(['','合理差异'])
-      await picker.setValue('合理差异')
+      expect(w.get('[data-testid="edit-type"]').findAll('option').map(option=>option.element.value)).toEqual([''])
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
-      expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({issueStatus:'无需处理',issueType:'合理差异'}))
+      expect(api.updateDatabaseIssue).not.toHaveBeenCalled()
+      expect(w.find('[data-testid="edit-modal"]').exists()).toBe(true)
     } finally { w.unmount() }
   })
   it.each(['修改迁移规则','修改代码','前后交易差异','参数问题','迁移问题','新老批量执行差异','528生产版本差异','数据问题','规则差异','规则性差异'])('requires reselecting retired actionable type %s without losing human fields',async(issueType)=>{
@@ -761,7 +729,6 @@ describe('ReplayDatabaseIssuePage',()=>{
     } finally { w.unmount() }
   })
   it.each(actionableOnlyIssueTypes)('clears incompatible choices when switching status and retains actionable type %s for deferred fixes',async(issueType)=>{
-    api.getDatabaseIssueOptions.mockResolvedValue({issueTypes:currentIssueTypes})
     api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'打开',issueType}],total:1})
     api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'延后修复',issueType,version:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
@@ -770,11 +737,11 @@ describe('ReplayDatabaseIssuePage',()=>{
       const picker=w.get('[data-testid="edit-type"]'),status=w.get('[data-testid="edit-status"]')
       await status.setValue('无需处理')
       expect(picker.element.value).toBe('')
-      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(['','不参与比对','设计差异问题','合理差异'])
-      await picker.setValue('合理差异')
+      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(['','设计差异问题'])
+      await picker.setValue('设计差异问题')
       await status.setValue('打开')
-      expect(picker.element.value).toBe('合理差异')
-      expect(picker.findAll('option').map(o=>o.element.value)).toEqual(['','修改比对规则','迁移数据问题','联机代码问题','设计差异问题','合理差异','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题'])
+      expect(picker.element.value).toBe('设计差异问题')
+      expect(picker.findAll('option').map(o=>o.element.value)).toEqual(['','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','外围问题','其他问题','批量代码问题','比对主键问题'])
       await picker.setValue(issueType)
       await status.setValue('延后修复')
       expect(picker.element.disabled).toBe(false)
@@ -824,7 +791,7 @@ describe('ReplayDatabaseIssuePage',()=>{
     try {
       await flushPromises()
       await wrapper.get('[data-testid="edit-1"]').trigger('click')
-      await wrapper.get('[data-testid="edit-type"]').setValue('修改比对规则')
+      await wrapper.get('[data-testid="edit-type"]').setValue('设计差异问题')
       await wrapper.get('[data-testid="edit-analysis"]').setValue('提交中的分析')
       await wrapper.get('[data-testid="save-edit"]').trigger('click')
       expect(wrapper.get('[aria-label="关闭编辑"]').element.disabled).toBe(true)
@@ -858,8 +825,8 @@ describe('ReplayDatabaseIssuePage',()=>{
     } finally { wrapper.unmount() }
   })
 
-  it('saves valid human fields with optimistic version and retains level',async()=>{api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'打开',issueType:'修改比对规则',version:1});const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="edit-1"]').trigger('click');await w.get('[data-testid="edit-status"]').setValue('打开');await w.get('[data-testid="edit-type"]').setValue('修改比对规则');await w.get('[data-testid="edit-analysis"]').setValue('人工分析');await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises();expect(api.updateDatabaseIssue).toHaveBeenCalledWith(1,expect.objectContaining({version:0,issueStatus:'打开',issueType:'修改比对规则',initialAnalysis:'人工分析'}));expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)})
-  it('validates required problem type and keeps failed saves open',async()=>{const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="edit-1"]').trigger('click');await w.get('[data-testid="save-edit"]').trigger('click');expect(api.updateDatabaseIssue).not.toHaveBeenCalled();expect(w.get('[data-testid="edit-modal"]').text()).toContain('请选择问题类型');await w.get('[data-testid="edit-type"]').setValue('修改比对规则');api.updateDatabaseIssue.mockRejectedValue(new Error('记录已更新，请刷新后重新编辑'));await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises();expect(w.get('[data-testid="edit-modal"]').text()).toContain('记录已更新')})
+  it('saves valid human fields with optimistic version and retains level',async()=>{api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus:'打开',issueType:'设计差异问题',version:1});const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="edit-1"]').trigger('click');await w.get('[data-testid="edit-status"]').setValue('打开');await w.get('[data-testid="edit-type"]').setValue('设计差异问题');await w.get('[data-testid="edit-analysis"]').setValue('人工分析');await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises();expect(api.updateDatabaseIssue).toHaveBeenCalledWith(1,expect.objectContaining({version:0,issueStatus:'打开',issueType:'设计差异问题',initialAnalysis:'人工分析'}));expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)})
+  it('validates required problem type and keeps failed saves open',async()=>{const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="edit-1"]').trigger('click');await w.get('[data-testid="save-edit"]').trigger('click');expect(api.updateDatabaseIssue).not.toHaveBeenCalled();expect(w.get('[data-testid="edit-modal"]').text()).toContain('请选择问题类型');await w.get('[data-testid="edit-type"]').setValue('设计差异问题');api.updateDatabaseIssue.mockRejectedValue(new Error('记录已更新，请刷新后重新编辑'));await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises();expect(w.get('[data-testid="edit-modal"]').text()).toContain('记录已更新')})
   it('groups tracking by batch with source values and chronological events',async()=>{const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="tracking-1"]').trigger('click');await flushPromises();expect(w.get('[data-testid="tracking-drawer"]').text()).toContain('DB20261012-01');expect(w.get('[data-testid="tracking-drawer"]').text()).toContain('导入新增');await w.get('[data-testid="original-data-toggle"]').trigger('click');expect(w.get('[data-testid="tracking-drawer"]').text()).toContain(row.issueId)})
   it('does not enable edits for fixed or approved unauthorized issues',async()=>{api.listDatabaseIssues.mockResolvedValue({items:[{...row,issueStatus:'已修复',canEdit:false},{...row,id:2,issueStatus:'无需处理',reviewStatus:'已审核',canEdit:false}],total:2});const w=mount(ReplayDatabaseIssuePage);await flushPromises();expect(w.get('[data-testid="edit-1"]').attributes('disabled')).toBeDefined();expect(w.get('[data-testid="edit-2"]').attributes('disabled')).toBeDefined()})
   it('uses the workbook batch default, but ignores stale file reads and preserves manual overrides', async () => {
@@ -1011,9 +978,9 @@ describe('ReplayDatabaseIssuePage',()=>{
       expect(w.get('[data-testid="import-registration-version"]').element.value).toBe(latestRegistrationVersion.versionNo)
     } finally {w.unmount()}
   })
-  it('requires choosing a collaborator search result before saving its username',async()=>{const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="edit-1"]').trigger('click');await w.get('[data-testid="edit-type"]').setValue('修改比对规则');searchReplayIssueUsers.mockResolvedValue([{username:'c-wangsh8',realName:'王山河'}]);vi.useFakeTimers();try{await w.get('[data-testid="edit-collaborator"]').setValue('王山河');await w.get('[data-testid="save-edit"]').trigger('click');expect(api.updateDatabaseIssue).not.toHaveBeenCalled();expect(w.text()).toContain('请从搜索结果中选择需协同人');await vi.advanceTimersByTimeAsync(250);await flushPromises();await w.get('.user-options button').trigger('click');await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises();expect(api.updateDatabaseIssue).toHaveBeenCalledWith(1,expect.objectContaining({cooperationPersonUsername:'c-wangsh8'}))}finally{vi.useRealTimers();w.unmount()}})
+  it('requires choosing a collaborator search result before saving its username',async()=>{const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="edit-1"]').trigger('click');await w.get('[data-testid="edit-type"]').setValue('设计差异问题');searchReplayIssueUsers.mockResolvedValue([{username:'c-wangsh8',realName:'王山河'}]);vi.useFakeTimers();try{await w.get('[data-testid="edit-collaborator"]').setValue('王山河');await w.get('[data-testid="save-edit"]').trigger('click');expect(api.updateDatabaseIssue).not.toHaveBeenCalled();expect(w.text()).toContain('请从搜索结果中选择需协同人');await vi.advanceTimersByTimeAsync(250);await flushPromises();await w.get('.user-options button').trigger('click');await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises();expect(api.updateDatabaseIssue).toHaveBeenCalledWith(1,expect.objectContaining({cooperationPersonUsername:'c-wangsh8'}))}finally{vi.useRealTimers();w.unmount()}})
   it('copies every populated field in full, including separate table names and all occurrence batches',async()=>{
-    const filled={...row,tableName:'koba_transaction_account_balance_comparison_detail_history',tableComment:'交易账户余额核对明细历史信息表',differenceCount:123456,defectRepairDate:'2026-10-14',issueStatus:'无需处理',reviewStatus:'待审核',issueType:'合理差异',cooperationPerson:'李四(c-lisi4)',initialAnalysis:'第一行分析\n第二行完整分析',finalSolution:'完整处理方案',remark:'保留全部备注',occurrenceBatches:['DB20261012-01','DB20261013-01']}
+    const filled={...row,tableName:'koba_transaction_account_balance_comparison_detail_history',tableComment:'交易账户余额核对明细历史信息表',differenceCount:123456,defectRepairDate:'2026-10-14',issueStatus:'无需处理',reviewStatus:'待审核',issueType:'设计差异问题',cooperationPerson:'李四(c-lisi4)',initialAnalysis:'第一行分析\n第二行完整分析',finalSolution:'完整处理方案',remark:'保留全部备注',occurrenceBatches:['DB20261012-01','DB20261013-01']}
     api.listDatabaseIssues.mockResolvedValue({items:[filled],total:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     const values={...Object.fromEntries(['tableName','tableComment','domain','owner','technologyOwnerDisplay','issueLevel','fieldName','differenceCount','defectRepairDate','issueId','issueStatus','reviewStatus','issueType','cooperationPerson','initialAnalysis','finalSolution','remark'].map(key=>[key,String(filled[key])])),batchNo:'DB20261012-01、DB20261013-01'}
@@ -1072,7 +1039,7 @@ describe('ReplayDatabaseIssuePage',()=>{
 
   describe('collaborator mail', () => {
     const collaborator = { displayName: '协同甲', username: 'helper', email: 'helper@example.com', role: '协同人', status: 'UNSENT', sentAt: null, failureMessage: null }
-    const mailRow = { ...row, issueStatus: '打开', issueType: '修改比对规则', cooperationPersonUsername: 'helper', cooperationPerson: '协同甲(helper)' }
+    const mailRow = { ...row, issueStatus: '打开', issueType: '设计差异问题', cooperationPersonUsername: 'helper', cooperationPerson: '协同甲(helper)' }
     beforeEach(() => {
       api.listDatabaseIssues.mockResolvedValue({ items: [mailRow], total: 1 })
       api.updateDatabaseIssue.mockReset().mockResolvedValue({ ...mailRow, version: 1 })
@@ -1195,7 +1162,7 @@ describe('ReplayDatabaseIssuePage',()=>{
     })
 
     it.each(['修复待验证', '无需处理'])('saves %s without a collaborator mail prompt', async issueStatus => {
-      const issueType = issueStatus === '无需处理' ? '不参与比对' : '修改比对规则'
+      const issueType = '设计差异问题'
       api.updateDatabaseIssue.mockResolvedValue({ ...mailRow, issueStatus, issueType, version: 1 })
       const wrapper = mount(ReplayDatabaseIssuePage)
       try {

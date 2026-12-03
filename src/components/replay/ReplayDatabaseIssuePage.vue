@@ -572,7 +572,7 @@ async function submitImport(){
 }
 const editRow=ref(null),saving=ref(false),editError=ref(''),draft=reactive({version:0,issueStatus:'',issueType:'',cooperationPersonUsername:'',initialAnalysis:'',finalSolution:'',remark:''})
 const manualStatuses=['打开','无需处理','延后修复','修复待验证'],noActionTypes=['设计差异问题']
-const retiredIssueTypes=new Set(['不参与比对','修改比对规则','合理差异'])
+const retiredIssueTypes=new Set(['不参与比对','修改比对规则','合理差异','外围问题'])
 const editableStatuses=computed(()=>editRow.value?.issueStatus==='重新打开'?manualStatuses.filter(s=>s!=='打开'):manualStatuses)
 const editableTypes=computed(()=>options.issueTypes.filter(value=>!retiredIssueTypes.has(value)
   &&(draft.issueStatus!=='无需处理'||noActionTypes.includes(value))))

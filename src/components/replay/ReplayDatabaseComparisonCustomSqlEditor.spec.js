@@ -46,6 +46,26 @@ describe('custom SQL registration editor', () => {
   const analyzeButton = wrapper => wrapper.get('[data-testid="analyze-custom-sql"]')
   const saveButton = wrapper => wrapper.get('[data-testid="save-custom-sql"]')
 
+  it('registers a joined field and attributes the configuration to the first outer table', async () => {
+    const joined = 'SELECT a.id, b.name AS branch_name FROM account a JOIN branch b ON b.id = a.branch_id'
+      + ' WHERE EXISTS (SELECT 1 FROM account_tag t JOIN tag_rule r ON r.id = t.rule_id WHERE t.account_id = a.id)'
+    const resultKey = { indexType: 'PRIMARY_KEY', indexName: 'account_pk', columnNames: ['id'] }
+    analyze.mockResolvedValue({ sql: joined, sourceTableName: 'account', domainName: '存款组',
+      keyOptions: [resultKey], resultColumns: [
+        { columnName: 'id', dataType: 'BIGINT' }, { columnName: 'branch_name', dataType: 'VARCHAR' },
+      ] })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    expect(wrapper.text()).toContain('外层 FROM 的第一张表')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(joined)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="custom-sql-table-name"]').text()).toBe('account')
+    expect(wrapper.get('.source-metadata').text()).toContain('存款组')
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ sql: joined, sourceTableName: 'account',
+      fieldNames: ['id', 'branch_name'], resultKeyColumns: ['id'] })
+  })
+
   it('starts with shared SQL and seeds a separate target once, restoring its draft on subsequent toggles', async () => {
     analyze.mockResolvedValue(dualAnalysis)
     const loadConfigurations = vi.fn().mockResolvedValue([])

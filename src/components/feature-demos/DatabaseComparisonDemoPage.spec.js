@@ -31,6 +31,10 @@ describe('DatabaseComparisonDemoPage', () => {
     expect(html.includes('data:image/png;base64,')).toBe(true)
     expect(html).toContain('为目标库单独设置 SQL')
     expect(html).toContain('两条 SQL 都在 BASE 母库校验')
+    const guide = new DOMParser().parseFromString(html, 'text/html')
+    const example = guide.querySelector('#custom-sql details pre')?.textContent
+    expect(example).toMatch(/FROM account a\s+JOIN branch b/)
+    expect(example).toMatch(/WHERE EXISTS \(\s*SELECT 1\s+FROM account_tag t\s+JOIN tag_rule r/)
     expect(wrapper.get('[data-testid="demo-frame"]').attributes('title')).toBe('数据库比对功能演示')
     expect(wrapper.get('[role="status"]').text()).toContain('加载')
     await loadDocument(wrapper, true)

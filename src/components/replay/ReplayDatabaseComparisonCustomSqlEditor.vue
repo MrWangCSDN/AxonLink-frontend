@@ -14,7 +14,12 @@
           <label>目标库 SQL<textarea v-model="targetDraft" data-testid="custom-sql-target-text" rows="8" spellcheck="false" :disabled="saving" /></label>
           <p class="help">两条 SQL 都在 BASE 母库校验。参与比对的列须同名且类型兼容，列顺序可不同。可用 AS 对齐两侧列名，包括主键或唯一索引的字段。</p>
         </template>
-        <p class="help">使用无 schema 的基础表名，由 BASE 母库校验。外层 WHERE 可用 AND / OR / NOT 组合单层 EXISTS / NOT EXISTS；内层仅限 SELECT 1 或 SELECT *，查询同一 BASE schema 的单张基础表。暂不支持 IN 子查询、FROM 派生表、JOIN、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。计算列需提供唯一英文别名。需要限制行数时，在 SQL 外层写 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY；不支持 OFFSET / FETCH。</p>
+        <p class="help">源库查询外层 FROM 的第一张表决定登记表、领域和报表归属。可用 JOIN 或逗号关联多张基础表，并选择关联表字段参与比对。同名输出请用 AS 设置不同的英文别名。</p>
+        <details class="help"><summary>关联查询、子查询和行数范围</summary>
+          <p>表名不带 schema，涉及的基础表都须在同一 BASE schema 可见。外层 WHERE 支持用 AND、OR、NOT 组合单层 EXISTS / NOT EXISTS。内层可用 SELECT 1 或 SELECT * 关联多张表，筛选符合条件的外层记录。</p>
+          <p>计算列需设置唯一英文别名。限制行数时，在外层使用 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY。当前不支持 OFFSET / FETCH、IN 子查询、FROM 派生表、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。</p>
+          <p>结果比对键只接受完整主键或唯一索引。BD 归一化后的组合键 JSON 最长为 1000 个字符。</p>
+        </details>
         <section v-if="hasPendingLegacyLimit" class="legacy-range" data-testid="legacy-sql-limit" role="status">
           <p>历史范围尚未带入：按已保存结果键排序后 LIMIT {{ pendingLegacyLimit }}。请先校验 SQL，再选择如何处理历史范围。</p>
           <p v-if="separateTarget" class="help">请分别在源库和目标库 SQL 中确认排序与 LIMIT，再选择“改用当前 SQL 范围”。</p>
@@ -24,8 +29,8 @@
         </section>
         <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || (separateTarget && !targetDraft?.trim()) || analyzing || saving || preparingDraft" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
         <dl v-if="analysis || lockedSource" class="source-metadata">
-          <dt>表英文名</dt><dd><span data-testid="custom-sql-table-name">{{ registeredTableName }}</span><small v-if="lockedSource">登记表在创建后固定</small></dd>
-          <template v-if="separateTarget && analysis?.targetTableName"><dt>目标库表英文名</dt><dd>{{ analysis.targetTableName }}</dd></template>
+          <dt>登记表英文名</dt><dd><span data-testid="custom-sql-table-name">{{ registeredTableName }}</span><small v-if="lockedSource">登记表在创建后固定</small></dd>
+          <template v-if="separateTarget && analysis?.targetTableName"><dt>目标库首表</dt><dd>{{ analysis.targetTableName }}</dd></template>
           <dt>表中文名</dt><dd data-testid="custom-sql-table-comment">{{ registeredTableComment || '-' }}</dd>
           <dt>领域</dt><dd>{{ analysis?.domainName || initialRegistration?.domainName || initialRegistration?.domain || '-' }}</dd>
           <dt>开发负责人</dt><dd>{{ analysis?.reviserName || initialRegistration?.reviserName || initialRegistration?.reviser || '-' }}</dd>
@@ -52,8 +57,9 @@
               <option v-for="option in keyOptions" :key="option.indexName" :value="option.indexName">{{ option.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引' }} · {{ option.indexName }}（{{ option.columnNames.join(', ') }}）</option>
             </select>
           </label>
-          <p v-if="!separateTarget" class="help">完整命中主键时默认选主键，也可改选完整唯一索引；普通索引不支持。选择后整组键列自动参与比对。键列的结果字段名须与来源表字段名一致，可使用同名别名。结果键值须非空且唯一，BD 归一化后的组合键 JSON 长度上限为 1000。</p>
-          <p v-if="separateTarget" class="help">候选项来自两侧完整命中的主键或唯一索引。选择后，整组键列都会参与比对。</p>
+          <p v-if="!separateTarget" class="help">默认优先选完整主键，也可选完整唯一索引，整组键列自动参与比对。外层关联多表时，直接选出登记表的键列（如 a.id），可用 AS 改名。外层只有一张表时，键列沿用来源字段名。</p>
+          <p v-if="separateTarget" class="help">两侧分别从各自外层 FROM 第一张表直接选出完整主键或唯一索引。可用 AS 对齐键列名称，整组键列都会参与比对。</p>
+          <p class="help">同一键值可能因一对多关联返回多行。逐笔比对时，请从有明细键的表开始写 FROM。只需按关联记录筛选时可使用 EXISTS。</p>
           <div class="columns-scroll"><table>
             <thead><tr><th>参与比对</th><th>结果字段</th><th>类型</th><th>结果比对键</th></tr></thead>
             <tbody><tr v-for="column in analysis.resultColumns" :key="column.columnName">

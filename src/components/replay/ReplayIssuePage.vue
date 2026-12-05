@@ -369,18 +369,22 @@
                   v-if="issueDomainTransferCount(row) > 0"
                   class="replay-issue-domain-history"
                   :data-testid="`issue-domain-transfer-count-${row.id}`"
+                  :aria-label="`本轮修改 ${issueDomainTransferCount(row)} 次，查看转组历史`"
                   tabindex="0"
                   @mouseenter="loadIssueDomainTransfers(row)"
                   @focus="loadIssueDomainTransfers(row)"
                 >
                   <HistoryIcon :size="12" aria-hidden="true" /><b>{{ issueDomainTransferCount(row) }}</b>
                   <span class="replay-issue-domain-tooltip" :data-testid="`issue-domain-transfer-history-${row.id}`" role="tooltip">
-                    <span v-if="issueDomainHistoryLoading[row.id]">正在加载…</span>
-                    <span v-else-if="issueDomainHistoryErrors[row.id]">{{ issueDomainHistoryErrors[row.id] }}</span>
-                    <span v-else v-for="entry in issueDomainHistories[row.id] || []" :key="`${entry.transferredAt}-${entry.fromDomain}-${entry.toDomain}`">
-                      <strong>{{ entry.fromDomain }} → {{ entry.toDomain }}</strong>
-                      <em>{{ issueDomainOperator(entry) }}　{{ entry.transferredAt }}</em>
-                    </span>
+                    <span v-if="issueDomainHistories[row.id]?.error">{{ issueDomainHistories[row.id].error }}</span>
+                    <template v-else-if="issueDomainHistories[row.id]?.items">
+                      <span>本轮 {{ issueDomainTransferCount(row) }} 次 · 历史共 {{ issueDomainHistories[row.id].items.length }} 条</span>
+                      <span v-for="(entry, index) in issueDomainHistories[row.id].items" :key="index">
+                        <strong>{{ entry.fromDomain }} → {{ entry.toDomain }}</strong>
+                        <em>{{ issueDomainOperator(entry) }}　{{ entry.transferredAt }}</em>
+                      </span>
+                    </template>
+                    <span v-else>正在加载…</span>
                   </span>
                 </span>
               </div>
@@ -1102,9 +1106,7 @@ const planDateHistoryErrors = reactive({})
 const issueDomainOptions = ['存款组', '贷款组', '公共组', '结算组', '迁移组', '平台组']
 const issueDomainPermissions = reactive({ editableDomains: [], transferLimitBypassDomains: [] })
 const issueDomainDrafts = reactive({})
-const issueDomainHistories = reactive({})
-const issueDomainHistoryLoading = reactive({})
-const issueDomainHistoryErrors = reactive({})
+const issueDomainHistories = ref({})
 const issueDomainSavingId = ref(null)
 const issueDomainError = ref('')
 const editingPlanDateId = ref(null)
@@ -2079,8 +2081,7 @@ async function saveIssueDomain(row) {
     row.issue_domain = updated?.issueDomain ?? updated?.issue_domain ?? target
     row.issue_domain_transfer_count = updated?.transferCount ?? updated?.transfer_count ?? issueDomainTransferCount(row) + 1
     delete issueDomainDrafts[row.id]
-    delete issueDomainHistories[row.id]
-    delete issueDomainHistoryErrors[row.id]
+    delete issueDomainHistories.value[row.id]
   } catch (cause) {
     delete issueDomainDrafts[row.id]
     issueDomainError.value = cause?.message || '问题所属领域保存失败'
@@ -2090,22 +2091,23 @@ async function saveIssueDomain(row) {
 }
 
 async function loadIssueDomainTransfers(row) {
-  if (!row || issueDomainTransferCount(row) <= 0 || Object.prototype.hasOwnProperty.call(issueDomainHistories, row.id) || issueDomainHistoryLoading[row.id]) return
-  issueDomainHistoryLoading[row.id] = true
-  issueDomainHistoryErrors[row.id] = ''
+  if (!row || issueDomainTransferCount(row) <= 0) return
+  const cached = issueDomainHistories.value[row.id]
+  if (cached && !cached.error) return
+  const history = reactive({ items: null, error: '' })
+  issueDomainHistories.value[row.id] = history
   try {
     const result = await getReplayIssueDomainTransfers(row.id)
-    issueDomainHistories[row.id] = result?.items || []
+    history.items = result?.items || []
   } catch (cause) {
-    issueDomainHistoryErrors[row.id] = cause?.message || '转组记录加载失败'
-  } finally {
-    issueDomainHistoryLoading[row.id] = false
+    history.error = cause?.message || '转组记录加载失败'
   }
 }
 
 function issueDomainOperator(entry) {
   const realName = String(entry?.operatorRealName || '').trim()
   const username = String(entry?.operatorUsername || '').trim()
+  if (username === 'SYSTEM') return '系统'
   if (realName && username) return `${realName}（${username}）`
   return realName || username || '系统'
 }
@@ -2525,6 +2527,7 @@ async function loadList({ preserveOnError = false } = {}) {
   try {
     const result = await listReplayIssues(requestParams())
     items.value = result.items || []
+    issueDomainHistories.value = {}
     loadReopenCounts(items.value)
     total.value = result.total || 0
   } catch (cause) {

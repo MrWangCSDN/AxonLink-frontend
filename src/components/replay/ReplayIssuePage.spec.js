@@ -645,6 +645,52 @@ describe('ReplayIssuePage', () => {
     expect(history.text().indexOf('17:08:09')).toBeLessThan(history.text().indexOf('17:02:09'))
   })
 
+  it.each(['cached', 'pending'])('refreshes %s transfer history when a fixed issue starts a new cycle', async (priorRequest) => {
+    const fixed = { ...fixtureRow, issue_status: '已修复', issue_domain: '平台组', issue_domain_transfer_count: 3, defect_repair_date: '2026-12-01' }
+    const renewed = { ...fixed, issue_status: '新建', issue_domain: '贷款组', issue_domain_transfer_count: 1, defect_repair_date: '' }
+    const oldHistory = ['公共组', '存款组', '贷款组'].map((fromDomain, index) => ({
+      fromDomain, toDomain: ['平台组', '公共组', '存款组'][index], operatorRealName: '张三', transferredAt: '2026-12-01 09:00:00',
+    }))
+    const restored = { fromDomain: '平台组', toDomain: '贷款组', operatorRealName: '系统', operatorUsername: 'SYSTEM', transferredAt: '2026-12-05 09:00:00' }
+    listReplayIssues.mockResolvedValueOnce({ total: 1, items: [fixed] }).mockResolvedValueOnce({ total: 1, items: [renewed] })
+    let finishPriorRequest
+    getReplayIssueDomainTransfers.mockImplementationOnce(() => new Promise(resolve => {
+      finishPriorRequest = () => resolve({ transferCount: 3, items: oldHistory })
+    })).mockResolvedValueOnce({ transferCount: 1, items: [restored, ...oldHistory] })
+    const wrapper = mount(ReplayIssuePage)
+    await flushPromises()
+    const badge = () => wrapper.get('[data-testid="issue-domain-transfer-count-1"]')
+    const history = () => wrapper.get('[data-testid="issue-domain-transfer-history-1"]')
+    await badge().trigger('mouseenter')
+    if (priorRequest === 'cached') {
+      finishPriorRequest()
+      await flushPromises()
+      expect(history().findAll('strong')).toHaveLength(3)
+    }
+    await openImport(wrapper)
+    await wrapper.get('[data-testid="submit-import"]').trigger('click')
+    await flushPromises()
+    const select = wrapper.get('[data-testid="issue-domain-select-1"]')
+    expect(select.element.value).toBe('贷款组')
+    expect(select.element.disabled).toBe(false)
+    expect(badge().get('b').text()).toBe('1')
+    await badge().trigger('focus')
+    if (priorRequest === 'pending') finishPriorRequest()
+    await flushPromises()
+    expect(history().text()).toContain('本轮 1 次')
+    expect(history().text()).toContain('历史共 4 条')
+    expect(history().get('strong').text()).toBe('平台组 → 贷款组')
+    expect(history().get('em').text()).toMatch(/^系统\s+2026-12-05 09:00:00$/)
+    expect(history().findAll('strong')).toHaveLength(4)
+    updateReplayIssueDomain.mockResolvedValueOnce({ id: 1, issueDomain: '公共组', transferCount: 2 })
+    await select.setValue('公共组')
+    await select.trigger('blur')
+    await flushPromises()
+    expect(updateReplayIssueDomain).toHaveBeenCalledWith(1, '公共组')
+    expect(badge().get('b').text()).toBe('2')
+    wrapper.unmount()
+  })
+
   it('supports the existing counted header filter on issue domain', async () => {
     getReplayIssueHeaderFilterOptionCounts.mockResolvedValue(countedOptions(['公共组', '平台组']))
     const wrapper = mount(ReplayIssuePage)

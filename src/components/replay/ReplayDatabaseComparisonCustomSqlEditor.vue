@@ -2,23 +2,30 @@
   <div class="custom-sql-backdrop">
     <section class="custom-sql-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-sql-title" data-testid="custom-sql-dialog">
       <header>
-        <div><h3 id="custom-sql-title">{{ isReregistering ? '重新登记自定义 SQL' : hasSavedRegistration && !createAdditionalConfiguration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>两侧共用单表 SELECT，支持计算列和聚合。</p></div>
+        <div><h3 id="custom-sql-title">{{ isReregistering ? '重新登记自定义 SQL' : hasSavedRegistration && !createAdditionalConfiguration ? '编辑自定义 SQL' : '自定义 SQL 登记' }}</h3><p>{{ separateTarget ? '源库和目标库分别使用各自的 SELECT。' : '两侧默认共用一条 SELECT，支持计算列和聚合。' }}</p></div>
         <button type="button" aria-label="关闭自定义 SQL" data-testid="close-custom-sql" :disabled="saving" @click="close">×</button>
       </header>
       <div class="custom-sql-body">
         <label>配置名称<input v-model="displayName" data-testid="custom-sql-name" maxlength="200" :disabled="saving" placeholder="默认配置" /></label>
         <p v-if="selectedTarget" class="help">{{ isReregistering ? '重新登记固定标识' : '覆盖固定标识' }}：{{ targetCode }}</p>
-        <label>SQL<textarea v-model="sql" data-testid="custom-sql-text" rows="10" spellcheck="false" :disabled="saving" placeholder="SELECT id, SUM(amount) AS total_amt FROM account GROUP BY id" /></label>
+        <label>{{ separateTarget ? '源库 SQL' : 'SQL' }}<textarea v-model="sql" data-testid="custom-sql-text" rows="10" spellcheck="false" :disabled="saving" placeholder="SELECT id, SUM(amount) AS total_amt FROM account GROUP BY id" /></label>
+        <label class="target-toggle"><input type="checkbox" data-testid="separate-target-sql" :checked="separateTarget" :disabled="saving || preparingDraft" @change="setSeparateTarget($event.target.checked)" />为目标库单独设置 SQL</label>
+        <template v-if="separateTarget">
+          <label>目标库 SQL<textarea v-model="targetDraft" data-testid="custom-sql-target-text" rows="8" spellcheck="false" :disabled="saving" /></label>
+          <p class="help">两条 SQL 都在 BASE 母库校验。参与比对的列须同名且类型兼容，列顺序可不同。可用 AS 对齐两侧列名，包括主键或唯一索引的字段。</p>
+        </template>
         <p class="help">使用无 schema 的基础表名，由 BASE 母库校验。外层 WHERE 可用 AND / OR / NOT 组合单层 EXISTS / NOT EXISTS；内层仅限 SELECT 1 或 SELECT *，查询同一 BASE schema 的单张基础表。暂不支持 IN 子查询、FROM 派生表、JOIN、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。计算列需提供唯一英文别名。需要限制行数时，在 SQL 外层写 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY；不支持 OFFSET / FETCH。</p>
         <section v-if="hasPendingLegacyLimit" class="legacy-range" data-testid="legacy-sql-limit" role="status">
           <p>历史范围尚未带入：按已保存结果键排序后 LIMIT {{ pendingLegacyLimit }}。请先校验 SQL，再选择如何处理历史范围。</p>
+          <p v-if="separateTarget" class="help">请分别在源库和目标库 SQL 中确认排序与 LIMIT，再选择“改用当前 SQL 范围”。</p>
           <p v-if="legacyLimitError">{{ legacyLimitError }}</p>
           <p class="help">“改用当前 SQL 范围”会移除旧独立条数限制，执行范围以当前 SQL 为准；点击后仍需保存配置才会生效。</p>
-          <div><button type="button" data-testid="restore-legacy-sql-limit" :disabled="!canResolveLegacyLimit" @click="restoreLegacyLimit">{{ preparingDraft ? '带入中…' : '重新带入历史范围' }}</button> <button type="button" data-testid="use-current-sql-range" :disabled="!canResolveLegacyLimit" @click="useCurrentSqlRange">改用当前 SQL 范围</button></div>
+          <div><button v-if="!separateTarget" type="button" data-testid="restore-legacy-sql-limit" :disabled="!canResolveLegacyLimit" @click="restoreLegacyLimit">{{ preparingDraft ? '带入中…' : '重新带入历史范围' }}</button> <button type="button" data-testid="use-current-sql-range" :disabled="!canResolveLegacyLimit" @click="useCurrentSqlRange">改用当前 SQL 范围</button></div>
         </section>
-        <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || analyzing || saving || preparingDraft" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
+        <button type="button" class="analyze-button" data-testid="analyze-custom-sql" :disabled="!sql.trim() || (separateTarget && !targetDraft?.trim()) || analyzing || saving || preparingDraft" @click="analyze">{{ analyzing ? '解析中…' : '校验并解析结果字段' }}</button>
         <dl v-if="analysis || lockedSource" class="source-metadata">
           <dt>表英文名</dt><dd><span data-testid="custom-sql-table-name">{{ registeredTableName }}</span><small v-if="lockedSource">登记表在创建后固定</small></dd>
+          <template v-if="separateTarget && analysis?.targetTableName"><dt>目标库表英文名</dt><dd>{{ analysis.targetTableName }}</dd></template>
           <dt>表中文名</dt><dd data-testid="custom-sql-table-comment">{{ registeredTableComment || '-' }}</dd>
           <dt>领域</dt><dd>{{ analysis?.domainName || initialRegistration?.domainName || initialRegistration?.domain || '-' }}</dd>
           <dt>开发负责人</dt><dd>{{ analysis?.reviserName || initialRegistration?.reviserName || initialRegistration?.reviser || '-' }}</dd>
@@ -38,13 +45,15 @@
         <p v-if="selectionMessage" class="selection-message" role="status">{{ selectionMessage }}</p>
         <section v-if="analysis" class="result-columns">
           <h4>选择并排序结果字段</h4>
-          <label>来源比对键
+          <p v-if="removedFields.length" class="selection-message" data-testid="sql-removed-fields" role="status">此前选择的字段 {{ removedFields.join('、') }} 已从本次比对中移除。请核对查询后重新解析，或按当前字段保存。</p>
+          <label>{{ separateTarget ? '两侧结果比对键' : '来源比对键' }}
             <select data-testid="sql-source-index" :value="selectedIndexName" :disabled="saving || preparingDraft || !keyOptions.length" @change="selectIndex($event.target.value)">
               <option value="" disabled>请选择来源表主键或唯一索引</option>
               <option v-for="option in keyOptions" :key="option.indexName" :value="option.indexName">{{ option.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引' }} · {{ option.indexName }}（{{ option.columnNames.join(', ') }}）</option>
             </select>
           </label>
-          <p class="help">完整命中主键时默认选主键，也可改选完整唯一索引；普通索引不支持。选择后整组键列自动参与比对。键列的结果字段名须与来源表字段名一致，可使用同名别名。结果键值须非空且唯一，BD 归一化后的组合键 JSON 长度上限为 1000。</p>
+          <p v-if="!separateTarget" class="help">完整命中主键时默认选主键，也可改选完整唯一索引；普通索引不支持。选择后整组键列自动参与比对。键列的结果字段名须与来源表字段名一致，可使用同名别名。结果键值须非空且唯一，BD 归一化后的组合键 JSON 长度上限为 1000。</p>
+          <p v-if="separateTarget" class="help">候选项来自两侧完整命中的主键或唯一索引。选择后，整组键列都会参与比对。</p>
           <div class="columns-scroll"><table>
             <thead><tr><th>参与比对</th><th>结果字段</th><th>类型</th><th>结果比对键</th></tr></thead>
             <tbody><tr v-for="column in analysis.resultColumns" :key="column.columnName">
@@ -115,6 +124,15 @@ const displayName = ref(initial?.configurationName || initial?.displayName || '�
 const initialSql = initial?.customSql ?? initial?.customSqlDraft
 const lockedSource = initialSql?.sourceTableName || initial?.sourceTableName || initial?.tableName || ''
 const sql = ref(initialSql?.sql ?? '')
+const targetDraft = ref(initialSql?.targetSql ?? null)
+const separateTarget = ref(Boolean(initialSql?.targetSql))
+// The target draft survives switching back to shared SQL until the dialog closes.
+const hasPairDraft = computed(() => targetDraft.value != null)
+const targetSql = computed(() => separateTarget.value ? targetDraft.value : null)
+const setSeparateTarget = enabled => {
+  if (enabled && targetDraft.value == null) targetDraft.value = sql.value
+  separateTarget.value = enabled
+}
 const pendingLegacyLimit = ref(initial?.pendingLegacyLimit ?? initial?.compareLimit ?? null)
 const legacyLimitError = ref(initial?.legacyLimitError || '')
 const hasPendingLegacyLimit = computed(() => pendingLegacyLimit.value != null)
@@ -135,26 +153,34 @@ const registeredTableName = computed(() => analysis.value?.sourceTableName || lo
 const registeredTableComment = computed(() => analysis.value?.sourceTableComment !== undefined
   ? analysis.value.sourceTableComment
   : initial?.tableComment ?? '')
-const selectedNames = ref((initial?.fields || []).map(field => field.columnName || field.name))
+const initialFieldNames = (initial?.fields || []).map(field => field.columnName || field.name)
+const fieldChoices = ref(initialFieldNames.length ? initialFieldNames : null)
+const resultNames = computed(() => new Set((analysis.value?.resultColumns || []).map(column => column.columnName)))
+const selectedNames = computed(() => (fieldChoices.value || []).filter(name => resultNames.value.has(name)))
+const removedFields = computed(() => hasPairDraft.value && analysis.value
+  ? (fieldChoices.value || []).filter(name => !resultNames.value.has(name)) : [])
 const selectedIndexName = ref('')
 const selectedKeySnapshot = ref(null)
 const keyOptions = computed(() => {
   const options = Array.isArray(analysis.value?.keyOptions) ? analysis.value.keyOptions : []
-  const resultNames = new Set((analysis.value?.resultColumns || []).map(column => column.columnName))
   return options.filter(option => option && ['PRIMARY_KEY', 'UNIQUE_INDEX'].includes(option.indexType)
     && Array.isArray(option.columnNames) && option.columnNames.length > 0
-    && option.columnNames.every(name => resultNames.has(name)))
+    && option.columnNames.every(name => resultNames.value.has(name)))
 })
 const keyNames = computed(() => keyOptions.value.find(option => option.indexName === selectedIndexName.value)?.columnNames || [])
 const analyzedInput = ref('')
+const analyzedTarget = ref(null)
+const analysisCurrent = computed(() => analysis.value && analyzedInput.value === sql.value && analyzedTarget.value === targetSql.value)
 const isConvertedDraft = Boolean(initial?.customSqlDraft && !initial.customSql)
-const convertedKey = isConvertedDraft ? initial.comparisonKey : null
-let restoreSavedKey = Boolean(initial?.customSql || convertedKey)
+const savedKey = initial?.comparisonKey
+const hasPhysicalKey = computed(() => isConvertedDraft
+  || (hasPairDraft.value && ['PRIMARY_KEY', 'UNIQUE_INDEX'].includes(savedKey?.indexType)))
+let restoreSavedKey = Boolean(initial?.customSql || (isConvertedDraft && savedKey))
 const analyzing = ref(false)
 const analysisError = ref('')
 let analysisSequence = 0
 
-watch(sql, () => {
+watch([sql, targetSql], () => {
   if (!applyingPreparedSql) {
     prepareSequence++
     preparingDraft.value = false
@@ -169,9 +195,10 @@ watch(sql, () => {
   analyzing.value = false
   analysis.value = null
   analyzedInput.value = ''
-  if (!applyingPreparedSql) selectedNames.value = []
+  analyzedTarget.value = null
+  if (!applyingPreparedSql && !hasPairDraft.value) fieldChoices.value = null
   selectedIndexName.value = ''
-  if (!isConvertedDraft && !applyingPreparedSql) {
+  if (!hasPairDraft.value && !isConvertedDraft && !applyingPreparedSql) {
     selectedKeySnapshot.value = null
     restoreSavedKey = false
   }
@@ -181,19 +208,29 @@ watch(sql, () => {
 const validationMessage = computed(() => {
   if (displayName.value.trim().length > 200) return '配置名称不能超过 200 个字符'
   if (new TextEncoder().encode(sql.value).length > 65535) return 'SQL 的 UTF-8 大小不能超过 65535 字节'
-  if (!analysis.value || analyzedInput.value !== sql.value) return '请先校验并解析 SQL'
+  if (separateTarget.value && !targetSql.value?.trim()) return '请输入目标库 SQL'
+  if (separateTarget.value && new TextEncoder().encode(targetSql.value).length > 65535) return '目标库 SQL 的 UTF-8 大小不能超过 65535 字节'
+  if (!analysisCurrent.value) return '请先校验并解析 SQL'
   if (!Array.isArray(analysis.value.keyOptions)) return '解析响应缺少来源索引信息，请确认服务版本后重新解析'
   if (!keyOptions.value.length) return '结果字段未覆盖来源表的完整主键或唯一索引，普通索引不支持，请修改 SQL 后重新解析'
-  if (!selectedIndexName.value) return '请选择来源比对键'
+  if (!selectedIndexName.value) {
+    const previousKey = selectedKeySnapshot.value || (restoreSavedKey && savedKey)
+    if (hasPairDraft.value && previousKey?.columnNames?.length) {
+      return `此前的结果比对键（${previousKey.columnNames.join('、')}）已失效，请重新选择比对键`
+    }
+    return '请选择来源比对键'
+  }
   if (!selectedNames.value.length) return '请选择参与比对的结果字段'
-  if (hasPendingLegacyLimit.value) return '请明确带入历史范围或改用当前 SQL 范围后再保存'
+  if (hasPendingLegacyLimit.value) return separateTarget.value
+    ? '请核对两侧 SQL 的范围，然后选择“改用当前 SQL 范围”'
+    : '请明确带入历史范围或改用当前 SQL 范围后再保存'
   if (!Number.isInteger(maxPartitionNum.value) || maxPartitionNum.value < 1 || maxPartitionNum.value > 256) return '最大hash分区数必须为 1 至 256 的整数'
   if (props.canConfigurePartitions && sampleLimitMode.value !== 'ALL' && (!Number.isInteger(sampleLimit.value) || sampleLimit.value < 0 || sampleLimit.value > 10000)) return '样本数必须为 0 至 10000 的整数'
   if (props.canConfigurePartitions && (!Number.isInteger(partitionNum.value) || partitionNum.value < 1 || partitionNum.value > 256)) return '读取分区数必须为 1 至 256 的整数'
   return ''
 })
 const canResolveLegacyLimit = computed(() => !props.saving && !analyzing.value && !preparingDraft.value
-  && analysis.value && analyzedInput.value === sql.value && keyNames.value.length > 0 && selectedNames.value.length > 0)
+  && analysisCurrent.value && keyNames.value.length > 0 && selectedNames.value.length > 0)
 const canSave = computed(() => !props.saving && !analyzing.value && !preparingDraft.value && !validationMessage.value
   && configurationsReady.value && !configurationsLoading.value && !configurationsError.value
   && !requiresReselection.value && (saveTargetId.value === 'new' || Boolean(selectedTarget.value)))
@@ -209,17 +246,20 @@ const selectSaveTarget = id => {
 const sourceOf = item => item.sourceTableName || item.customSql?.sourceTableName || item.tableName
 const schemaOf = item => String(item.schemaName || item.sourceSchemaName || item.sourceSchema || '').trim().toLowerCase()
 const reloadConfigurations = async () => {
-  if (!analysis.value || analyzedInput.value !== sql.value || props.saving) return
+  if (!analysisCurrent.value || props.saving) return
   const request = ++configurationsSequence
   const requestedSql = sql.value
+  const requestedTarget = targetSql.value
   const source = analysis.value.sourceTableName
   const schema = schemaOf(analysis.value)
   configurationsLoading.value = true
   configurationsReady.value = false
   configurationsError.value = ''
   try {
-    const result = await props.loadConfigurations(requestedSql)
-    if (request !== configurationsSequence || requestedSql !== sql.value || !analysis.value) return
+    const result = requestedTarget == null
+      ? await props.loadConfigurations(requestedSql)
+      : await props.loadConfigurations(requestedSql, requestedTarget)
+    if (request !== configurationsSequence || !analysisCurrent.value) return
     if (!Array.isArray(result)) throw new Error('同表配置响应格式不正确，请确认服务版本后重试')
     const items = result.filter(item => item?.id != null && !item.deleted && sourceOf(item) === source
       && (!schema || !schemaOf(item) || schemaOf(item) === schema))
@@ -241,7 +281,7 @@ const reloadConfigurations = async () => {
       }
       catch (error) { metadataError = error?.message || '来源字段元数据加载失败' }
     }
-    if (request !== configurationsSequence || requestedSql !== sql.value || !analysis.value) return
+    if (request !== configurationsSequence || !analysisCurrent.value) return
     configurations.value = items.map(item => {
       let previewSql = ''
       try {
@@ -259,7 +299,7 @@ const reloadConfigurations = async () => {
     })
     configurationsReady.value = true
   } catch (error) {
-    if (request === configurationsSequence && requestedSql === sql.value) {
+    if (request === configurationsSequence && analysisCurrent.value) {
       configurations.value = []
       configurationsError.value = error?.message || '同表配置加载失败，请重试'
     }
@@ -277,8 +317,8 @@ watch(() => props.saveError, error => {
 
 const analyze = async () => {
   const requestedSql = sql.value
+  const requestedTarget = targetSql.value
   const request = ++analysisSequence
-  const previousFields = [...selectedNames.value]
   const previousKey = selectedKeySnapshot.value
   selectedIndexName.value = ''
   analysisError.value = ''
@@ -290,26 +330,32 @@ const analyze = async () => {
   emit('clear-error')
   analyzing.value = true
   try {
-    const result = await props.analyzeSql(requestedSql)
-    if (request !== analysisSequence || sql.value !== requestedSql) return
+    const result = requestedTarget == null
+      ? await props.analyzeSql(requestedSql)
+      : await props.analyzeSql(requestedSql, requestedTarget)
+    if (request !== analysisSequence || sql.value !== requestedSql || targetSql.value !== requestedTarget) return
+    if (requestedTarget != null && !result?.targetSql?.trim()) {
+      throw new Error('解析响应缺少目标库 SQL，请确认后端版本后重新解析')
+    }
     if (lockedSource && result.sourceTableName?.toLocaleLowerCase() !== lockedSource.toLocaleLowerCase()) {
       analysisError.value = `登记表在创建后固定为 ${lockedSource}`
       return
     }
     analysis.value = result
     analyzedInput.value = requestedSql
-    const names = result.resultColumns.map(column => column.columnName)
-    selectedNames.value = previousFields.length ? previousFields.filter(name => names.includes(name)) : names
+    analyzedTarget.value = requestedTarget
+    if (fieldChoices.value == null || (!hasPairDraft.value && !fieldChoices.value.length)) fieldChoices.value = [...resultNames.value]
+    else if (!hasPairDraft.value) fieldChoices.value = selectedNames.value
     const options = keyOptions.value
     let preferredKey = null
     if (previousKey) {
-      preferredKey = options.find(option => option.indexName === previousKey.indexName
+      preferredKey = options.find(option => option.indexName === previousKey.indexName && option.indexType === previousKey.indexType
         && option.columnNames.length === previousKey.columnNames.length
         && option.columnNames.every((name, index) => name === previousKey.columnNames[index]))
-    } else if (restoreSavedKey && convertedKey) {
-      const savedNames = convertedKey.columnNames || []
-      const matches = options.filter(option => (!convertedKey.indexName || option.indexName === convertedKey.indexName)
-        && (!convertedKey.indexType || option.indexType === convertedKey.indexType)
+    } else if (restoreSavedKey && hasPhysicalKey.value && savedKey) {
+      const savedNames = savedKey.columnNames || []
+      const matches = options.filter(option => (!savedKey.indexName || option.indexName === savedKey.indexName)
+        && (!savedKey.indexType || option.indexType === savedKey.indexType)
         && option.columnNames.length === savedNames.length
         && option.columnNames.every((name, index) => name === savedNames[index]))
       preferredKey = matches.length === 1 ? matches[0] : null
@@ -333,25 +379,25 @@ const analyze = async () => {
 }
 const toggleField = (name, selected) => {
   if (keyNames.value.includes(name)) return
-  selectedNames.value = selected ? [...selectedNames.value, name] : selectedNames.value.filter(value => value !== name)
+  fieldChoices.value = selected ? [...fieldChoices.value, name] : fieldChoices.value.filter(value => value !== name)
 }
 const selectIndex = indexName => {
   const option = keyOptions.value.find(key => key.indexName === indexName)
   if (!option) return
   selectedIndexName.value = indexName
-  selectedKeySnapshot.value = { indexName, columnNames: [...option.columnNames] }
+  selectedKeySnapshot.value = { indexName, indexType: option.indexType, columnNames: [...option.columnNames] }
   for (const name of keyNames.value) {
-    if (!selectedNames.value.includes(name)) selectedNames.value.push(name)
+    if (!fieldChoices.value.includes(name)) fieldChoices.value.push(name)
   }
 }
 const moveField = (index, offset) => {
-  const ordered = [...selectedNames.value]
-  const [name] = ordered.splice(index, 1)
-  ordered.splice(index + offset, 0, name)
-  selectedNames.value = ordered
+  const name = selectedNames.value[index]
+  const destination = fieldChoices.value.indexOf(selectedNames.value[index + offset])
+  fieldChoices.value.splice(fieldChoices.value.indexOf(name), 1)
+  fieldChoices.value.splice(destination, 0, name)
 }
 const restoreLegacyLimit = async () => {
-  if (!canResolveLegacyLimit.value) return
+  if (separateTarget.value || !canResolveLegacyLimit.value) return
   const request = ++prepareSequence
   const requestedSql = sql.value
   const requestedAnalysis = analysis.value
@@ -397,6 +443,8 @@ const save = () => {
     ...(!selectedTarget.value ? { createAdditionalConfiguration: true } : {}),
     sourceTableName: lockedSource || analysis.value.sourceTableName,
     sql: analysis.value.sql || sql.value,
+    ...(separateTarget.value ? { targetSql: analysis.value.targetSql }
+      : selectedTarget.value?.customSql?.targetSql ? { targetSql: null } : {}),
     fieldNames: [...selectedNames.value],
     resultKeyColumns: [...keyNames.value],
     compareLimit: null,
@@ -417,6 +465,8 @@ header p, .help, small { color: var(--text-muted); font-size: 12px; line-height:
 .custom-sql-body { display: grid; gap: 12px; padding: 18px; overflow: auto; }
 label { display: grid; gap: 6px; font-size: 13px; }
 input, select, textarea, button { padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-primary); background: var(--bg-input); font: inherit; }
+.target-toggle { display: flex; align-items: center; gap: 8px; justify-self: start; cursor: pointer; }
+.target-toggle input { accent-color: var(--text-active); }
 textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 button { cursor: pointer; background: var(--bg-card); }
 button:disabled, input:disabled, select:disabled { opacity: .65; cursor: not-allowed; }

@@ -38,6 +38,157 @@ const parse = async wrapper => {
 }
 
 describe('custom SQL registration editor', () => {
+  const targetSql = sql.replace('sum(amount)', 'sum(balance)').replace('from acct ', 'from acct_bal ')
+  const dualAnalysis = { ...analysis, targetSql, targetTableName: 'acct_bal', targetResultColumns: columns }
+  const dualRegistration = { ...existingConfigurations[1], customSql: dualAnalysis, comparisonKey: primary }
+  const toggleTarget = wrapper => wrapper.get('[data-testid="separate-target-sql"]')
+  const targetInput = wrapper => wrapper.get('[data-testid="custom-sql-target-text"]')
+  const analyzeButton = wrapper => wrapper.get('[data-testid="analyze-custom-sql"]')
+  const saveButton = wrapper => wrapper.get('[data-testid="save-custom-sql"]')
+
+  it('starts with shared SQL and seeds a separate target once, restoring its draft on subsequent toggles', async () => {
+    analyze.mockResolvedValue(dualAnalysis)
+    const loadConfigurations = vi.fn().mockResolvedValue([])
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadConfigurations } })
+    expect(wrapper.find('[data-testid="custom-sql-target-text"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql)
+    await toggleTarget(wrapper).setValue(true)
+    expect(targetInput(wrapper).element.value).toBe(sql)
+    await targetInput(wrapper).setValue(targetSql)
+    await toggleTarget(wrapper).setValue(false)
+    await toggleTarget(wrapper).setValue(true)
+    expect(targetInput(wrapper).element.value).toBe(targetSql)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(analyze).toHaveBeenCalledExactlyOnceWith(sql, targetSql)
+    expect(loadConfigurations).toHaveBeenCalledExactlyOnceWith(sql, targetSql)
+    expect(wrapper.get('[data-testid="custom-sql-table-name"]').text()).toBe('acct')
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ sql, targetSql, sourceTableName: 'acct', createAdditionalConfiguration: true })
+  })
+
+  const extraColumn = { columnName: 'note', dataType: 'VARCHAR' }
+  const pairWithChoices = { ...dualAnalysis, resultColumns: [...columns, extraColumn], keyOptions: [primary, alternate] }
+  const savedChoices = { ...dualRegistration, customSql: pairWithChoices,
+    fields: [columns[1], columns[0]], comparisonKey: { indexType: 'RESULT_KEY', columnNames: alternate.columnNames } }
+
+  it.each(['source', 'target', 'both-to-shared', 'shared-to-both'])('retains the selected subset, order, and unique result key on %s edits', async change => {
+    const shared = change === 'shared-to-both'
+    const initialRegistration = shared ? { ...savedChoices, customSql: { ...pairWithChoices, targetSql: null } } : savedChoices
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration } })
+    if (change === 'source') await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql + ' ORDER BY currency')
+    if (change === 'target') await targetInput(wrapper).setValue(targetSql + ' ORDER BY currency')
+    if (change.includes('to-')) await toggleTarget(wrapper).setValue(shared)
+    analyze.mockResolvedValue({ ...pairWithChoices, targetSql: change === 'both-to-shared' ? null : targetSql })
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe(alternate.indexName)
+    expect(wrapper.get('[data-testid="sql-select-note"]').element.checked).toBe(false)
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0].fieldNames).toEqual(['total_amt', 'currency'])
+  })
+
+  it('keeps an edited pair blocked when its manually selected key disappears and reports excluded fields until restored', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration: dualRegistration } })
+    analyze.mockResolvedValueOnce(pairWithChoices)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="sql-source-index"]').setValue(alternate.indexName)
+    await wrapper.get('[data-testid="sql-select-note"]').setValue(true)
+    await wrapper.get('[data-testid="sql-move-up-note"]').trigger('click')
+    await targetInput(wrapper).setValue(targetSql + ' ORDER BY currency')
+    analyze.mockResolvedValue({ ...dualAnalysis, resultColumns: [columns[0]], keyOptions: [primary] })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await analyzeButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
+      expect(saveButton(wrapper).element.disabled).toBe(true)
+      expect(wrapper.get('.validation-message').text()).toContain('请重新选择比对键')
+      expect(wrapper.get('[data-testid="sql-removed-fields"]').text()).toContain('note')
+    }
+    await wrapper.get('[data-testid="sql-source-index"]').setValue(primary.indexName)
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0].fieldNames).toEqual(['currency'])
+    await targetInput(wrapper).setValue(targetSql)
+    analyze.mockResolvedValue(pairWithChoices)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sql-removed-fields"]').exists()).toBe(false)
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save').at(-1)[0].fieldNames).toEqual(['currency', 'note', 'total_amt'])
+  })
+
+  it('restores a saved pair and explicitly clears an override when saving in shared mode', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration: dualRegistration } })
+    expect(toggleTarget(wrapper).element.checked).toBe(true)
+    expect(targetInput(wrapper).element.value).toBe(targetSql)
+    await toggleTarget(wrapper).setValue(false)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(analyze).toHaveBeenCalledExactlyOnceWith(sql)
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ id: 22, version: 9, sql, targetSql: null })
+  })
+
+  it('previews both queries on the overwrite candidate and explicitly removes its override on shared overwrite', async () => {
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      loadConfigurations: vi.fn().mockResolvedValue([dualRegistration]) } })
+    await parse(wrapper)
+    expect(wrapper.get('[data-testid="sql-configuration-22"]').text()).toContain(targetSql)
+    await wrapper.get('[data-testid="copy-target-sql-22"]').trigger('click')
+    expect(copyText).toHaveBeenCalledWith(targetSql)
+    await wrapper.get('[data-testid="sql-save-target-22"]').setValue()
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ id: 22, sql, targetSql: null })
+  })
+
+  it('discards in-flight results after target edits and disallows empty or unverified target SQL', async () => {
+    let finishAnalysis
+    analyze.mockImplementationOnce(() => new Promise(resolve => { finishAnalysis = resolve }))
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, initialRegistration: dualRegistration } })
+    await analyzeButton(wrapper).trigger('click')
+    await targetInput(wrapper).setValue(' ')
+    finishAnalysis(dualAnalysis)
+    await flushPromises()
+    expect(analyzeButton(wrapper).element.disabled).toBe(true)
+    expect(saveButton(wrapper).element.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="sql-source-index"]').exists()).toBe(false)
+    await targetInput(wrapper).setValue(targetSql)
+    analyze.mockResolvedValue(analysis)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="custom-sql-error"]').text()).toContain('目标库 SQL')
+    expect(saveButton(wrapper).element.disabled).toBe(true)
+  })
+
+  it('discards same-table candidates if the mode changes while they are loading', async () => {
+    let finishLookup
+    const loadConfigurations = vi.fn(() => new Promise(resolve => { finishLookup = resolve }))
+    analyze.mockResolvedValue(dualAnalysis)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze, loadConfigurations, initialRegistration: dualRegistration } })
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sql-configurations-loading"]').exists()).toBe(true)
+    await toggleTarget(wrapper).setValue(false)
+    finishLookup([dualRegistration])
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sql-save-options"]').exists()).toBe(false)
+    expect(saveButton(wrapper).element.disabled).toBe(true)
+  })
+
+  it('requires confirmation of both SQL scopes when a saved pair carries a legacy row limit', async () => {
+    analyze.mockResolvedValue(dualAnalysis)
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze,
+      initialRegistration: { ...dualRegistration, compareLimit: 10 } } })
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="restore-legacy-sql-limit"]').exists()).toBe(false)
+    expect(saveButton(wrapper).element.disabled).toBe(true)
+    await wrapper.get('[data-testid="use-current-sql-range"]').trigger('click')
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ targetSql, compareLimit: null })
+  })
+
   it('uses SQL LIMIT for the input range while keeping sample and partition controls', async () => {
     const limitedSql = `${sql} ORDER BY currency LIMIT 25`
     analyze.mockResolvedValue({ ...analysis, sql: limitedSql })

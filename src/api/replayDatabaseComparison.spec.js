@@ -100,6 +100,17 @@ describe('replayDatabaseComparison api', () => {
     ])
   })
 
+  it('sends both queries for dual analysis and same-table candidates', async () => {
+    const sql = 'select id from source_table'
+    const targetSql = 'select id from target_table'
+    await comparisonApi.analyzeCustomSql(sql, targetSql)
+    await comparisonApi.loadCustomSqlConfigurations(sql, targetSql)
+    expect(request.mock.calls).toEqual(['analyze', 'configurations'].map(route => [
+      `/ai/parallel-replay/database-comparison-fields/custom-sql/${route}`,
+      { method: 'POST', body: JSON.stringify({ sql, targetSql }) },
+    ]))
+  })
+
   it('loads every configuration for the analyzed SQL source through the dedicated route', async () => {
     const sql = "select id from acct where status = 'A'"
     expect(comparisonApi.loadCustomSqlConfigurations).toBeTypeOf('function')

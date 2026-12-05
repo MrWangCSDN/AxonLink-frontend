@@ -215,9 +215,10 @@ describe('ReplayDatabaseComparisonVersionHistory', () => {
   })
 
   it('shows frozen custom SQL, source, result keys and separate registration counts', async () => {
+    const targetSql = 'select currency, sum(balance) as total_amt from ledger group by currency'
     comparisonApi.loadVersions.mockResolvedValue({ items: [{ versionNo: 'V1', tableCount: 3, customSqlCount: 2, fieldCount: 5, latest: true }] })
     comparisonApi.searchVersionSnapshot.mockResolvedValue({ items: [{ sourceRegistrationId: 11, tableName: 'sql_one', tableComment: '汇总金额',
-      customSql: { sql: 'select currency, sum(amount) as total_amt from acct group by currency', sourceTableName: 'acct', resultColumns: [] },
+      customSql: { targetSql, sql: 'select currency, sum(amount) as total_amt from acct group by currency', sourceTableName: 'acct', resultColumns: [] },
       comparisonKey: { indexType: 'RESULT_KEY', indexName: 'SQL_RESULT_KEY', columnNames: ['currency'] },
       fields: [{ columnName: 'currency' }, { columnName: 'total_amt' }], compareLimit: 10 }], total: 1 })
     const wrapper = mount(ReplayDatabaseComparisonVersionHistory, { props: { open: true } })
@@ -232,6 +233,7 @@ describe('ReplayDatabaseComparisonVersionHistory', () => {
     expect(wrapper.get('[data-testid="history-comparison-key-sql_one"]').text()).toBe('结果比对键 · currency')
     expect(wrapper.get('[data-testid="history-query-condition-sql_one"]').text()).toContain('select currency, sum(amount) as total_amt from acct group by currency')
     expect(wrapper.get('[data-testid="history-query-condition-sql_one"]').text()).not.toContain('WHERE select')
+    expect(wrapper.get('[data-testid="history-query-condition-sql_one"]').text()).toContain(targetSql)
     wrapper.unmount()
   })
 

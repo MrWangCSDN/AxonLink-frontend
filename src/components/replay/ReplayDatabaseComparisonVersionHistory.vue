@@ -146,7 +146,7 @@
               </thead>
               <tbody>
                 <tr v-for="row in snapshot.items" :key="`${row.sourceRegistrationId}-${row.tableName}`">
-                  <td><strong>{{ displayTableName(row) }}</strong><small v-if="row.customSql"><span class="sql-badge">SQL</span> {{ row.tableComment || '-' }}</small><small v-else>{{ row.tableComment || '-' }}</small><small :data-testid="`history-configuration-${row.tableName}`">{{ row.configurationName || row.displayName || '默认配置' }} · {{ row.comparisonCode || row.tableName }}</small></td>
+                  <td><strong>{{ displayTableName(row) }}</strong><small v-if="row.customSql"><span class="sql-badge">{{ row.customSql.targetSql ? '双 SQL' : 'SQL' }}</span> {{ row.tableComment || '-' }}</small><small v-else>{{ row.tableComment || '-' }}</small><small :data-testid="`history-configuration-${row.tableName}`">{{ row.configurationName || row.displayName || '默认配置' }} · {{ row.comparisonCode || row.tableName }}</small></td>
                   <td>{{ row.domainName || '-' }}</td>
                   <td :data-testid="`history-comparison-key-${row.tableName}`">{{ formatComparisonKey(row.comparisonKey) }}</td>
                   <td class="field-cell">
@@ -158,7 +158,7 @@
                     class="query-condition-cell"
                     :data-testid="`history-query-condition-${row.tableName}`"
                     :title="queryConditionText(row)"
-                  ><template v-if="row.customSql"><DiiSqlPre :text="row.customSql.sql" label="自定义 SQL" /><small v-if="row.compareLimit">外层比对条数 {{ row.compareLimit }}</small></template><template v-else>{{ queryConditionText(row) }}</template></td>
+                  ><template v-if="row.customSql"><DiiSqlPre v-for="side in customSqlSides(row.customSql)" :key="side.label" :label="side.label" :text="side.text" /><small v-if="row.compareLimit">外层比对条数 {{ row.compareLimit }}</small></template><template v-else>{{ queryConditionText(row) }}</template></td>
                   <td :data-testid="`history-sample-limit-${row.tableName}`">{{ formatSampleLimit(row.sampleLimit) }}</td>
                   <td :data-testid="`history-max-partition-num-${row.tableName}`">{{ row.maxPartitionNum ?? 64 }}</td>
                   <td>{{ personLabel(row.reviserName, row.reviserUsername, row.reviserEmpNo) }}</td>
@@ -203,6 +203,7 @@ import {
   formatComparisonKey,
   formatField,
   personLabel,
+  customSqlSides,
   queryConditionText,
 } from './versionSnapshotFormatters.js'
 import {

@@ -1312,7 +1312,8 @@ describe('ReplayDatabaseComparisonPage', () => {
   })
 
   it('opens custom SQL registration before version history and keeps same-source SQL items independent', async () => {
-    const customSql = { sql: 'select id, sum(amount) as total_amt from acct group by id', sourceTableName: 'acct',
+    const targetSql = 'select id, sum(total) as total_amt from ledger group by id'
+    const customSql = { targetSql, sql: 'select id, sum(amount) as total_amt from acct group by id', sourceTableName: 'acct',
       resultColumns: [{ columnName: 'id', dataType: 'VARCHAR', ordinalPosition: 1 }, { columnName: 'total_amt', dataType: 'DECIMAL', ordinalPosition: 2 }] }
     const items = [
       { id: 11, tableName: 'sql_one', tableComment: '金额汇总', customSql, fieldPreview: ['id', 'total_amt'], version: 2 },
@@ -1337,10 +1338,12 @@ describe('ReplayDatabaseComparisonPage', () => {
     expect(wrapper.get('[data-testid="table-name-sql_one"]').text()).toContain('sql_one')
     await wrapper.get('[data-testid="expand-query-condition-sql_one"]').trigger('click')
     expect(wrapper.get('[data-testid="query-condition-sql_one"]').text()).toContain('sum(amount)')
+    expect(wrapper.get('[data-testid="query-condition-sql_one"]').text()).toContain(targetSql)
     expect(wrapper.get('[data-testid="query-condition-sql_two"]').text()).not.toContain('sum(balance)')
     await wrapper.get('[data-testid="view-registration-sql_one"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="registration-detail-dialog"]').text()).toContain(customSql.sql)
+    expect(wrapper.get('[data-testid="registration-detail-dialog"]').text()).toContain(targetSql)
     expect(wrapper.get('[data-testid="registration-detail-dialog"]').text()).not.toContain('比对编号')
     expect(wrapper.get('[data-testid="registration-detail-dialog"]').text()).toContain('sql_one')
     expect(wrapper.get('[data-testid="detail-comparison-key"]').text()).toContain('结果比对键')
@@ -1518,6 +1521,31 @@ describe('ReplayDatabaseComparisonPage', () => {
     })
     expect(comparisonApi.updateRegistration).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="custom-sql-dialog"]').exists()).toBe(false)
+  })
+
+  it('submits the target SQL when editing a saved pair and preserves a historical range for explicit review', async () => {
+    const sql = 'select id from acct'
+    const targetSql = 'select id from cust_acct'
+    const customSql = { sql, targetSql, sourceTableName: 'acct', targetTableName: 'cust_acct', resultColumns: [{ columnName: 'id' }] }
+    const registration = { id: 21, version: 5, tableName: 'acct', customSql, compareLimit: 25,
+      fields: [{ columnName: 'id' }], comparisonKey: { indexType: 'RESULT_KEY', columnNames: ['id'] } }
+    useRealMode([{ ...registration, fieldPreview: ['id'] }])
+    comparisonApi.loadRegistration.mockResolvedValue(registration)
+    comparisonApi.loadCustomSqlConfigurations.mockResolvedValue([registration])
+    comparisonApi.analyzeCustomSql.mockResolvedValue({ ...customSql, keyOptions: [pkOption()] })
+    comparisonApi.updateCustomSqlRegistration.mockResolvedValue(registration)
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="edit-registration-acct"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.prepareCustomSqlDraft).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="use-current-sql-range"]').trigger('click')
+    await wrapper.get('[data-testid="save-custom-sql"]').trigger('click')
+    await flushPromises()
+    expect(comparisonApi.updateCustomSqlRegistration).toHaveBeenCalledWith(21,
+      expect.objectContaining({ version: 5, sql, targetSql, compareLimit: null }))
   })
 
   it('configures custom SQL on an existing ordinary table through its registration ID', async () => {

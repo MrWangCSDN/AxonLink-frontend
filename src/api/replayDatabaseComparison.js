@@ -138,12 +138,12 @@ export function createRegistration(body) {
   return request(PREFIX, json('POST', body))
 }
 
-export function analyzeCustomSql(sql) {
-  return request(`${PREFIX}/custom-sql/analyze`, json('POST', { sql }))
+export function analyzeCustomSql(sql, targetSql) {
+  return request(`${PREFIX}/custom-sql/analyze`, json('POST', { sql, targetSql }))
 }
 
-export function loadCustomSqlConfigurations(sql) {
-  return request(`${PREFIX}/custom-sql/configurations`, json('POST', { sql }))
+export function loadCustomSqlConfigurations(sql, targetSql) {
+  return request(`${PREFIX}/custom-sql/configurations`, json('POST', { sql, targetSql }))
 }
 
 export function prepareCustomSqlDraft(body) {

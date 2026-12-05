@@ -65,7 +65,7 @@
               :data-testid="`table-name-${row.tableName}`"
               :title="tableDisplayValue(row)"
             >
-              <span class="compact-cell-content table-name-content"><strong>{{ displayTableName(row) }}</strong><small v-if="row.customSql"><span class="sql-badge">SQL</span> {{ row.tableComment }}</small><small v-else>{{ row.tableComment }}</small><small class="configuration-identity"><span>{{ row.configurationName }}</span><code :data-testid="`configuration-code-${row.tableName}`">{{ row.comparisonCode }}</code></small></span>
+              <span class="compact-cell-content table-name-content"><strong>{{ displayTableName(row) }}</strong><small v-if="row.customSql"><span class="sql-badge">{{ row.customSql.targetSql ? '双 SQL' : 'SQL' }}</span> {{ row.tableComment }}</small><small v-else>{{ row.tableComment }}</small><small class="configuration-identity"><span>{{ row.configurationName }}</span><code :data-testid="`configuration-code-${row.tableName}`">{{ row.comparisonCode }}</code></small></span>
               <span v-if="isTableMissing(row)" class="metadata-status is-table-missing-status">母库表已删除</span>
               <span v-else-if="isMetadataUnavailable(row)" class="metadata-status is-unavailable-status" :data-testid="`metadata-unavailable-${row.tableName}`">母库校验暂不可用</span>
               <span v-else-if="isCustomSqlInvalid(row)" class="metadata-status is-table-missing-status">自定义 SQL 无效</span>
@@ -128,7 +128,9 @@
               :data-testid="`query-condition-${row.tableName}`"
               :title="queryConditionExpression(row)"
             >
-              <DiiSqlPre v-if="row.customSql && isQueryConditionExpanded(row.tableName)" :text="row.customSql.sql" label="自定义 SQL" />
+              <template v-if="row.customSql && isQueryConditionExpanded(row.tableName)">
+                <DiiSqlPre v-for="side in customSqlSides(row.customSql)" :key="side.label" :label="side.label" :text="side.text" />
+              </template>
               <div v-else class="query-condition-content">{{ queryConditionExpression(row) }}</div>
               <div v-if="hasQueryScope(row)" class="field-actions">
                 <button
@@ -299,7 +301,7 @@
           <dt>表中文名</dt><dd>{{ detailRegistration.tableComment || '-' }}</dd>
           <dt>配置名称</dt><dd>{{ detailRegistration.configurationName }}</dd>
           <dt>固定标识</dt><dd>{{ detailRegistration.comparisonCode }}</dd>
-          <template v-if="detailRegistration.customSql"><dt>登记类型</dt><dd><span class="sql-badge">SQL</span></dd></template>
+          <template v-if="detailRegistration.customSql"><dt>登记类型</dt><dd><span class="sql-badge">{{ detailRegistration.customSql.targetSql ? '双 SQL' : 'SQL' }}</span></dd></template>
           <dt>领域</dt><dd>{{ detailRegistration.domain }}</dd>
           <dt>{{ detailRegistration.customSql ? '结果比对键' : '选择索引' }}</dt><dd data-testid="detail-comparison-key">{{ formatComparisonKey(detailRegistration.comparisonKey) }}</dd>
           <dt>比对字段</dt><dd class="detail-fields">
@@ -312,7 +314,9 @@
             >{{ formatField(field) }}<b v-if="selectedIndexFieldLabel(detailRegistration, field)" :class="detailRegistration.comparisonKey?.indexType === 'UNIQUE_INDEX' ? 'comparison-key-badge' : 'primary-key-badge'">{{ selectedIndexFieldLabel(detailRegistration, field) }}</b><b v-if="isMissingFields(detailRegistration) && isFieldMissingInBase(detailRegistration, field)">母库已删除</b></span>
           </dd>
           <dt>比对范围</dt><dd class="detail-scope">
-            <DiiSqlPre v-if="detailRegistration.customSql" :text="detailRegistration.customSql.sql" label="自定义 SQL" />
+            <template v-if="detailRegistration.customSql">
+              <DiiSqlPre v-for="side in customSqlSides(detailRegistration.customSql)" :key="side.label" :label="side.label" :text="side.text" />
+            </template>
             <span v-else-if="detailRegistration.whereCondition">已配置条件</span>
             <span v-else>全表</span>
             <span v-if="detailRegistration.compareLimit">限{{ detailRegistration.compareLimit }}条</span>
@@ -364,6 +368,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { Search } from 'lucide-vue-next'
 import ReplayDatabaseComparisonEditor from './ReplayDatabaseComparisonEditor.vue'
 import ReplayDatabaseComparisonCustomSqlEditor from './ReplayDatabaseComparisonCustomSqlEditor.vue'
+import { customSqlSides, customSqlText } from './versionSnapshotFormatters.js'
 import DiiSqlPre from '../daoindex/widgets/DiiSqlPre.vue'
 import ReplayDatabaseComparisonAuditDialog from './ReplayDatabaseComparisonAuditDialog.vue'
 import ReplayDatabaseComparisonVersionHistory from './ReplayDatabaseComparisonVersionHistory.vue'
@@ -524,7 +529,7 @@ const primaryKeyColumnsFor = row => {
   return row.fields.filter(field => field.primaryKey).map(field => field.name)
 }
 const queryConditionCopyValue = row => {
-  if (row.customSql) return row.customSql.sql
+  if (row.customSql) return customSqlText(row.customSql)
   const preview = buildScopePreview(
     row.whereCondition,
     [],
@@ -533,7 +538,7 @@ const queryConditionCopyValue = row => {
   )
   return preview === '全表比对' ? '全表' : preview
 }
-const queryConditionExpression = row => row.customSql ? '自定义 SQL' : queryConditionCopyValue(row)
+const queryConditionExpression = row => row.customSql?.targetSql ? '双 SQL' : row.customSql ? '自定义 SQL' : queryConditionCopyValue(row)
 const hasQueryCondition = row => Boolean(row?.whereCondition?.groups?.length)
 const hasQueryScope = row => Boolean(row?.customSql) || hasQueryCondition(row) || Boolean(row?.compareLimit)
 const metadataStatus = row => row?.metadataValidation?.status || 'VALID'
@@ -845,6 +850,9 @@ const closeEditor = () => {
 const prepareSqlRegistration = async (registration, columns = []) => {
   if (registration.customSql) {
     if (!hasLegacyCompareLimit(registration)) return registration
+    if (registration.customSql.targetSql) {
+      return { ...registration, pendingLegacyLimit: registration.compareLimit }
+    }
     try {
       const prepared = await prepareCustomSqlDraft({
         sql: registration.customSql.sql,
@@ -913,6 +921,7 @@ const saveCustomSqlRegistration = async payload => {
     displayName: payload.displayName,
     sourceTableName: payload.sourceTableName,
     sql: payload.sql,
+    ...(payload.targetSql !== undefined ? { targetSql: payload.targetSql } : {}),
     fieldNames: payload.fieldNames,
     resultKeyColumns: payload.resultKeyColumns,
     compareLimit: null,

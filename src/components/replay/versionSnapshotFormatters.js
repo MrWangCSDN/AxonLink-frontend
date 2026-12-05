@@ -10,8 +10,16 @@ export const formatComparisonKey = key => {
   return `${key.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引'} · ${key.indexName} · ${key.columnNames.join('、')}`
 }
 
+export const customSqlSides = definition => definition.targetSql
+  ? [{ label: '源库 SQL', text: definition.sql }, { label: '目标库 SQL', text: definition.targetSql }]
+  : [{ label: '自定义 SQL', text: definition.sql }]
+
+export const customSqlText = definition => definition.targetSql
+  ? customSqlSides(definition).map(side => `-- ${side.label}\n${side.text}`).join('\n\n')
+  : definition.sql
+
 export const queryConditionText = row => {
-  if (row.customSql) return row.customSql.sql
+  if (row.customSql) return customSqlText(row.customSql)
   const parts = []
   const whereSql = String(row?.whereSql || '').trim().replace(/^where\s+/i, '')
   if (whereSql) parts.push(`WHERE ${whereSql}`)

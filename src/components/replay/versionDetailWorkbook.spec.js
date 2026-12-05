@@ -123,6 +123,14 @@ describe('version detail Excel export', () => {
     expect(sheet.E2.v).toBe('SELECT currency, SUM(balance) AS total FROM acct_master GROUP BY currency；外层比对条数 20')
   })
 
+  it('exports both SQL scopes under their database labels in the version details', async () => {
+    const sql = 'SELECT id FROM account'
+    const targetSql = 'SELECT id FROM ledger'
+    searchVersionSnapshot.mockResolvedValue(page([table({ compareLimit: null, customSql: { sourceTableName: 'account', sql, targetSql } })]))
+    await exportVersionDetails(versionNo, {})
+    expect(downloadedSheet().E2.v).toBe(`-- 源库 SQL\n${sql}\n\n-- 目标库 SQL\n${targetSql}`)
+  })
+
   it('writes formula-like labels and leading-zero identifiers as text', async () => {
     searchVersionSnapshot.mockResolvedValue(page([table({
       fields: [field('=1+1', 1)], groupOwnerName: '', groupOwnerUsername: '', groupOwnerEmpNo: '0007',

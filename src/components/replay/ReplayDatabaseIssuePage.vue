@@ -1,7 +1,7 @@
 <template>
   <section class="database-issues-page" aria-label="回放数据库问题清单">
     <header class="database-toolbar">
-      <div class="database-title"><button class="icon-button mobile-navigation" aria-label="打开导航" @click="$emit('toggleNavigation')"><Menu :size="18" /></button><div><h2>回放数据库问题清单</h2><p>按批次跟踪表级与字段级差异</p></div></div>
+      <div class="database-title"><button class="icon-button mobile-navigation" aria-label="打开导航" @click="$emit('toggleNavigation')"><Menu :size="18" /></button><div><h2>回放数据库问题清单</h2><p>展示最新批次的问题。本批未出现的问题仅保留“已修复”和“无需处理”。</p></div></div>
       <div class="toolbar-actions"><button class="button" data-testid="reset-filters" @click="reset">重置筛选条件</button><button class="button primary" data-testid="open-import" @click="openImport"><Upload :size="15" />导入 Excel</button><button class="button" data-testid="export-issues" :disabled="exporting" @click="exportRows"><Download :size="15" />{{ exporting ? '导出中…' : '导出 Excel' }}</button><button class="button" type="button" data-testid="export-report" @click="openReport"><Download :size="15" />导出报表</button><button class="icon-button" title="刷新清单" aria-label="刷新清单" :disabled="loading" @click="refresh"><RefreshCw :size="16" /></button></div>
     </header>
     <p v-if="error" class="message error" role="alert">{{ error }}</p>

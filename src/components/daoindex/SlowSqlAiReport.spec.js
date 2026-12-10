@@ -22,7 +22,11 @@ const item = {
   acceptance: '复核执行计划', weeklyNote: '本周核实执行计划',
 }
 const old = { ...item, runId: 11, analysisRevision: 1, currentSource: false, sourceVersion: 1, targetId: 110, weeklyNote: '旧周报' }
-const frequent = { ...item, targetId: 119, serviceName: 'customer', abstractHash: 'd'.repeat(64), abstractSql: 'select name from customers', execCount: 12 }
+const frequent = {
+  ...item, targetId: 119, serviceName: 'customer', abstractHash: 'd'.repeat(64),
+  abstractSql: 'select name from customers', execCount: 12, sqlKind: 'SELECT',
+  tableNames: ['customers'], sourceKind: 'ODB', domain: '存款',
+}
 const pending = { ...item, targetId: 121, status: 'PENDING', serviceName: 'loan', abstractHash: 'b'.repeat(64), abstractSql: 'select amount from loans', execCount: 8, weeklyNote: null }
 const observation = {
   observationId: 7, round, serviceName: '', abstractHash: hash, abstractSql: item.abstractSql,
@@ -105,11 +109,23 @@ describe('慢 SQL 轮次、周报和台账', () => {
     expect(lastQuery('/ai/report').get('ledgerView')).toBe('true')
     expect(lastQuery('/ai/report').has('weekStart')).toBe(false)
     expect(lastQuery('/ai/report').has('runId')).toBe(false)
-    expect(wrapper.get('.report tbody').text()).toContain('检查索引')
-    const pendingRow = wrapper.findAll('.report tbody tr').find(row => row.text().includes(pending.serviceName))
-    expect(pendingRow.get('summary').text()).toBe(pending.abstractSql)
-    expect(pendingRow.text()).toContain('执行 8 次')
-    expect(pendingRow.text()).not.toMatch(/等待 Agent|待回传|检查索引/)
+    const cards = wrapper.get('.report ul.sql-cards').findAll('li.sql-card')
+    expect(cards).toHaveLength(2)
+    const [analyzedCard, pendingCard] = cards
+    const heading = analyzedCard.get('.card-heading')
+    expect(heading.get('.kind').text()).toBe('SELECT')
+    expect(heading.get('.source-tag').text()).toBe('odb')
+    expect(heading.get('.card-name').text()).toBe('customers')
+    expect(heading.get('.domain').text()).toBe('存款')
+    expect(analyzedCard.get('.status').text()).toContain('已分析')
+    expect(analyzedCard.text()).toContain('检查索引')
+    const sql = pendingCard.get('pre.sql-text')
+    expect(sql.isVisible()).toBe(true)
+    expect(sql.text()).toBe(pending.abstractSql)
+    expect(sql.get('.sql-kw').text()).toBe('select')
+    expect(pendingCard.text()).toContain(pending.serviceName)
+    expect(pendingCard.text()).toContain('执行 8 次')
+    expect(pendingCard.text()).not.toMatch(/等待 Agent|待回传|检查索引/)
   })
   it('从清单进入指定轮次，切换分析轮次再返回时清单跟随当前选择', async () => {
     noRun = true
@@ -177,30 +193,34 @@ describe('慢 SQL 轮次、周报和台账', () => {
     await flushPromises()
     expect(Object.fromEntries(lastQuery('/ai/report'))).toMatchObject({ round, abstractHash: hash, serviceName: '', ledgerView: 'true' })
     expect(Object.fromEntries(lastQuery('/ai/observations'))).toMatchObject({ round, abstractHash: hash, serviceName: '' })
-    expect(wrapper.get('.report tbody').text()).toContain(observation.abstractSql)
-    expect(wrapper.get('.report tbody').text()).toContain('执行 1 次')
-    expect(wrapper.get('.report thead').text()).not.toContain('分析状态')
+    const card = wrapper.get('.report li.sql-card')
+    expect(card.get('pre.sql-text').text()).toBe(observation.abstractSql)
+    expect(card.text()).toContain('执行 1 次')
+    expect(card.find('.status').exists()).toBe(false)
     expect(wrapper.get('.report').text()).not.toMatch(/未分析|slow-sql-round-report/)
     rejectReport = true
     await visibleButton('刷新').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role=alert]').text()).toContain('查询失败')
-    expect(wrapper.get('.report tbody').text()).toContain(observation.abstractSql)
-    expect(wrapper.get('.report thead').text()).not.toContain('分析状态')
-    expect(wrapper.get('.report tbody').text()).not.toContain('分析状态未知')
+    const fallbackCard = wrapper.get('.report li.sql-card')
+    expect(fallbackCard.get('pre.sql-text').text()).toBe(observation.abstractSql)
+    expect(fallbackCard.find('.status').exists()).toBe(false)
+    expect(fallbackCard.text()).not.toContain('分析状态未知')
   })
   it('重导后默认显示当前轮次的采集记录，显式选旧版本仍显示快照', async () => {
     onlyOldRun = true
     await mountPage()
-    expect(wrapper.get('.report tbody').text()).toContain(frequentObservation.abstractSql)
-    expect(wrapper.get('.report tbody').text()).not.toContain(item.recommendation)
+    const currentCard = wrapper.get('.report li.sql-card')
+    expect(currentCard.get('pre.sql-text').text()).toBe(frequentObservation.abstractSql)
+    expect(currentCard.text()).not.toContain(item.recommendation)
     await wrapper.findAll('.report select')[1].setValue('11')
     await flushPromises()
     expect(lastQuery('/ai/report').get('runId')).toBe('11')
     expect(lastQuery('/ai/report').has('ledgerView')).toBe(false)
-    expect(wrapper.get('.report tbody').text()).toContain(old.abstractSql)
-    expect(wrapper.get('.report tbody').text()).toContain(old.recommendation)
-    expect(wrapper.get('.report tbody').text()).not.toContain(observation.sourceLocation)
+    const oldCard = wrapper.get('.report li.sql-card')
+    expect(oldCard.get('pre.sql-text').text()).toBe(old.abstractSql)
+    expect(oldCard.text()).toContain(old.recommendation)
+    expect(oldCard.text()).not.toContain(observation.sourceLocation)
   })
   it('周报读取失败时不把当前轮次的采集行当成周报', async () => {
     await mountPage()
@@ -227,11 +247,11 @@ describe('慢 SQL 轮次、周报和台账', () => {
     await flushPromises()
     await wrapper.get('.report select').setValue('20261120')
     await flushPromises()
-    expect(wrapper.get('.report tbody').text()).toContain('select name from earlier_import')
+    expect(wrapper.get('.report pre.sql-text').text()).toBe('select name from earlier_import')
     release()
     await flushPromises()
-    expect(wrapper.get('.report tbody').text()).not.toContain(frequentObservation.abstractSql)
-    expect(wrapper.get('.report tbody').text()).toContain('select name from earlier_import')
+    expect(wrapper.get('.report ul.sql-cards').text()).not.toContain(frequentObservation.abstractSql)
+    expect(wrapper.get('.report pre.sql-text').text()).toBe('select name from earlier_import')
   })
   it('历史巡检保留查询且不出现批量触发按钮', async () => {
     await mountPage('dii-tasks')

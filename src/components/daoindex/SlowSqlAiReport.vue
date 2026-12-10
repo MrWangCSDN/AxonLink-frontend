@@ -34,7 +34,7 @@
       <p v-if="!weekly && catalogError" class="history" role="alert">轮次列表暂时无法更新。{{ catalogError }}</p>
       <p v-if="!busy && !error && report.total" class="counts" aria-live="polite">
         <strong>{{ count(report.total) }} 条 SQL</strong>
-        <template v-if="showAnalysisColumns">
+        <template v-if="showAnalysisCounts">
           <span v-for="(label, key) in countLabels" :key="key">{{ label }} {{ count(report.summary?.[key]) }}</span>
         </template>
         <span>执行 {{ count(report.summary?.execCount) }} 次</span>
@@ -54,23 +54,65 @@
       <div v-else-if="!report.items.length" class="state">
         <p>{{ emptyTitle }}</p>
       </div>
+      <ul v-else-if="!weekly" class="sql-cards" aria-label="本轮慢 SQL">
+        <li v-for="item in report.items" :key="item.observationId != null ? 'obs-' + item.observationId : item.targetId"
+            class="sql-card" :data-status="item.status">
+          <div class="card-heading">
+            <span class="kind">{{ item.sqlKind && item.sqlKind !== 'UNKNOWN' ? item.sqlKind : 'SQL' }}</span>
+            <span v-if="item.sourceKind" class="source-tag" :data-source="item.sourceKind">{{ item.sourceKind === 'PLATFORM' ? '平台' : item.sourceKind.toLowerCase() }}</span>
+            <strong class="card-name">{{ item.tableNames?.[0] || item.serviceName || '未记录服务名' }}</strong>
+            <span v-if="item.tableNames?.length > 1" class="meta" :title="item.tableNames.join('、')">+{{ item.tableNames.length - 1 }}</span>
+            <span v-if="item.domain" class="domain" :data-domain="item.domain">{{ item.domain }}</span>
+            <span v-if="hasResult(item)" class="status" :class="item.status">{{ statusLabels[item.status] || item.status }}</span>
+          </div>
+          <pre class="sql-text"><code v-html="highlightSql(item.abstractSql || '未记录 SQL 正文')"></code></pre>
+          <template v-if="hasResult(item)">
+            <p v-if="item.summary" class="finding"><strong>诊断</strong>{{ item.summary }}</p>
+            <p v-if="item.recommendation" class="finding"><strong>优化建议</strong>{{ item.recommendation }}</p>
+            <p v-if="item.currentSource === false" class="history">历史快照 · 台账已重导</p>
+          </template>
+          <div class="card-meta">
+            <span>最大耗时 {{ count(item.maxTimeMs) }} ms · 执行 {{ count(item.execCount) }} 次</span>
+            <span v-if="item.tableNames?.length">{{ item.serviceName || '未记录服务名' }}</span>
+            <span>{{ item.round }}</span>
+            <span v-if="item.environment">{{ item.environment }}</span>
+            <span v-if="item.bizType">{{ item.bizType }}</span>
+          </div>
+          <div class="card-actions">
+            <details :open="!!focus">
+              <summary>{{ hasResult(item) ? 'SQL 全文、分析依据与采集详情' : 'SQL 全文与采集详情' }}</summary>
+              <dl>
+                <template v-if="item.tableNames?.length > 1"><dt>涉及表</dt><dd>{{ item.tableNames.join('、') }}</dd></template>
+                <template v-if="item.sourceLocation"><dt>来源位置</dt><dd>{{ item.sourceLocation }}</dd></template>
+                <template v-if="item.abstractHash"><dt>SQL 指纹</dt><dd><code>{{ item.abstractHash }}</code></dd></template>
+                <template v-if="hasResult(item)">
+                  <dt>分析版本</dt><dd>版本 #{{ item.runId }} · {{ item.skillVersion }} · 输入 v{{ item.sourceVersion }} · 分析 v{{ item.analysisRevision }}</dd>
+                  <template v-if="item.weekStart"><dt>报告周</dt><dd>{{ item.weekStart }}</dd></template>
+                  <template v-for="field in roundDetails" :key="field.key">
+                    <template v-if="item[field.key]"><dt>{{ field.label }}</dt><dd>{{ item[field.key] }}</dd></template>
+                  </template>
+                </template>
+              </dl>
+            </details>
+            <button v-if="hasResult(item) && item.currentSource === true" type="button" @click="openLedger(item)">查看对应台账</button>
+          </div>
+        </li>
+      </ul>
       <table v-else>
         <thead>
           <tr>
             <th>慢 SQL 与采集指标</th>
-            <template v-if="showAnalysisColumns">
-              <th>分析状态</th><th>{{ weekly ? '逐条周报' : '诊断与建议' }}</th>
-            </template>
+            <th>分析状态</th><th>逐条周报</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in report.items" :key="report.observationsOnly ? item.observationId : item.targetId">
-            <td :colspan="showAnalysisColumns && !showAnalysis(item) ? 3 : 1">
+          <tr v-for="item in report.items" :key="item.targetId">
+            <td>
               <strong>{{ item.serviceName || '未记录服务名' }}</strong>
               <p class="meta">
                 {{ item.round }}
                 <template v-if="item.environment"> · {{ item.environment }}</template>
-                <template v-if="showAnalysis(item) && item.weekStart"> · {{ item.weekStart }}</template>
+                <template v-if="item.weekStart"> · {{ item.weekStart }}</template>
               </p>
               <details :open="!!focus">
                 <summary :title="item.abstractSql">{{ item.abstractSql || '查看 SQL' }}</summary>
@@ -79,29 +121,28 @@
                 <p>SQL 指纹　<code>{{ item.abstractHash }}</code></p>
               </details>
               <p class="meta">最大耗时 {{ count(item.maxTimeMs) }} ms · 执行 {{ count(item.execCount) }} 次</p>
-              <button v-if="showAnalysis(item) && item.currentSource === true" type="button" @click="openLedger(item)">查看对应台账</button>
+              <button v-if="item.currentSource === true" type="button" @click="openLedger(item)">查看对应台账</button>
             </td>
-            <td v-if="showAnalysis(item)">
+            <td>
               <span class="status" :class="item.status">{{ statusLabels[item.status] || item.status }}</span>
               <p class="meta">版本 #{{ item.runId }} · {{ item.skillVersion }}</p>
               <p class="meta">输入 v{{ item.sourceVersion }} · 分析 v{{ item.analysisRevision }}</p>
               <p v-if="item.currentSource === false" class="history">历史快照 · 台账已重导</p>
             </td>
-            <td v-if="showAnalysis(item)">
+            <td>
               <template v-if="item.status === 'PENDING'">等待 Agent 上传本条分析结果。</template>
               <template v-else>
-                <p class="conclusion">{{ weekly ? item.weeklyNote : item.summary }}</p>
+                <p class="conclusion">{{ item.weeklyNote }}</p>
                 <details :open="!!focus">
-                  <summary>{{ weekly ? '查看依据和优化建议' : '查看证据、验收条件与周报' }}</summary>
+                  <summary>查看依据和优化建议</summary>
                   <dl>
-                    <template v-for="field in detailFields(weekly)" :key="field.key">
+                    <template v-for="field in weeklyDetails" :key="field.key">
                       <template v-if="item[field.key]">
                         <dt>{{ field.label }}</dt><dd>{{ item[field.key] }}</dd>
                       </template>
                     </template>
                   </dl>
                 </details>
-                <p v-if="!weekly && item.recommendation" class="advice">{{ item.recommendation }}</p>
               </template>
             </td>
           </tr>
@@ -119,6 +160,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getSlowSqlAiReport, getSlowSqlRoundObservations, listSlowSqlRounds } from '../../api/daoIndex.js'
+import { highlightSql } from '../../utils/highlightSql.js'
 
 const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['open-history', 'back-to-slow', 'open-ledger', 'update:round'])
@@ -129,9 +171,8 @@ const fields = [
   { key: 'recommendation', label: '优化建议' }, { key: 'acceptance', label: '验收条件' },
   { key: 'weeklyNote', label: '周报内容' },
 ]
-function detailFields(isWeekly) {
-  return fields.filter(({ key }) => isWeekly ? key !== 'weeklyNote' : !['summary', 'recommendation'].includes(key))
-}
+const roundDetails = fields.filter(({ key }) => !['summary', 'recommendation'].includes(key))
+const weeklyDetails = fields.filter(({ key }) => key !== 'weeklyNote')
 
 const weekly = ref(!!props.initialFilter.weekly)
 const week = ref(props.initialFilter.weekStart || '')
@@ -142,10 +183,10 @@ const focus = ref(props.initialFilter.abstractHash ? props.initialFilter : null)
 const catalog = ref([])
 const catalogError = ref('')
 const report = ref({ items: [], total: 0 })
-function showAnalysis(item) {
-  return weekly.value || Boolean(item.status && item.status !== 'PENDING')
+function hasResult(item) {
+  return Boolean(item.status && item.status !== 'PENDING')
 }
-const showAnalysisColumns = computed(() => report.value.items.some(showAnalysis))
+const showAnalysisCounts = computed(() => weekly.value || report.value.items.some(hasResult))
 const rounds = computed(() => {
   const available = weekly.value ? report.value.rounds || [] : catalog.value
   return round.value && !available.includes(round.value) ? [round.value, ...available] : available
@@ -307,11 +348,64 @@ select { max-width: 360px; }
 .refresh { margin-left: auto; }
 .results { flex: 1; min-height: 0; overflow: auto; padding: 0 22px; }
 .state { padding: 24px 0; }
+.sql-cards { display: grid; gap: 14px; margin: 0; padding: 14px 0 24px; list-style: none; }
+.sql-card {
+  min-width: 0;
+  padding: 12px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--card-border);
+  border-inline-start: 4px solid var(--scrollbar-thumb);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.sql-card[data-status="ANALYZED"] { border-inline-start-color: var(--build-sync-success-color); }
+.sql-card[data-status="NEEDS_EVIDENCE"] { border-inline-start-color: var(--c-rating-poor); }
+.sql-card[data-status="UNUSABLE"] { border-inline-start-color: var(--c-rating-error); }
+.card-heading, .card-meta, .card-actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.card-heading { align-items: center; padding-bottom: 8px; border-bottom: 1px dashed var(--border-dashed); }
+.card-heading .status { margin-inline-start: auto; }
+.card-name, .kind, .source-tag, .sql-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.kind, .source-tag { padding: 1px 6px; border: 1px solid var(--border); border-radius: 3px; font-size: 11px; font-weight: 600; }
+.kind { color: var(--text-secondary); background: var(--bg-badge); }
+.source-tag { color: var(--text-active); background: var(--bg-domain-active); }
+.source-tag[data-source="NSQL"] { color: var(--build-sync-success-color); background: var(--build-sync-success-bg); }
+.source-tag[data-source="PLATFORM"] { color: var(--text-badge); background: var(--bg-badge); }
+.domain { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); }
+.domain::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--domain-color, var(--text-muted)); }
+.domain[data-domain="存款"] { --domain-color: #fa8c16; }
+.domain[data-domain="贷款"] { --domain-color: #52c41a; }
+.domain[data-domain="公共"] { --domain-color: #1890ff; }
+.domain[data-domain="结算"] { --domain-color: #722ed1; }
+.sql-text {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #0d1117;
+  color: #d8dee9;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+/* 收起时保留两行高亮预览，单条定位或展开详情时原位显示全文。 */
+.sql-card:has(details:not([open])) .sql-text code {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.sql-text :deep(.sql-kw) { color: #79b8ee; font-weight: 600; }
+.sql-text :deep(.sql-comment) { color: #92b983; font-style: italic; }
+.sql-text :deep(.sql-placeholder) { color: #9cdcfe; }
+.finding { margin: 5px 0; line-height: 1.55; white-space: pre-wrap; }
+.finding strong { margin-inline-end: 8px; }
+.card-meta, .card-actions { color: var(--text-secondary); font-size: 12px; }
+.card-meta { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.card-actions { align-items: flex-start; justify-content: space-between; margin-top: 5px; }
+.card-actions details { flex: 1; min-width: 0; margin: 0; }
+.card-actions button { padding-block: 2px; }
 table { width: 100%; min-width: 680px; border-spacing: 0; table-layout: fixed; }
 th, td { padding: 12px 12px 12px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 th { position: sticky; top: 0; background: var(--bg-card, var(--bg-panel, #fff)); }
 th:first-child { width: 36%; } th:nth-child(2) { width: 17%; }
-th:only-child { width: auto; }
 .meta, .history { margin: 4px 0; font-size: 12px; }
 .history, .NEEDS_EVIDENCE, .UNUSABLE { color: var(--c-rating-poor); }
 .ANALYZED { color: var(--build-sync-success-color); }
@@ -319,10 +413,10 @@ th:only-child { width: auto; }
 details { margin: 6px 0; }
 summary { color: var(--text-link, #1765bd); }
 td:first-child summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: monospace; }
-pre, dd, .advice, .conclusion { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre, dd, .conclusion { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre { padding: 8px; background: var(--bg-domain-hover, #edf1f5); }
 .conclusion { margin: 0 0 6px; font-weight: 600; }
-.advice, dl { margin: 8px 0 0; }
+dl { margin: 8px 0 0; }
 dd { margin: 2px 0 7px; }
 footer { justify-content: flex-end; border-top: 1px solid var(--border-subtle, #dce1e6); }
 @media (max-width: 760px) {

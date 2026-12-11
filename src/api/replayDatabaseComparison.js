@@ -190,6 +190,12 @@ export function loadOptions() {
   return request(`${PREFIX}/options`)
 }
 
+export function backfillBdConfigurations(file) {
+  const form = new FormData()
+  form.append('file', file)
+  return request(`${PREFIX}/bd-backfill`, { method: 'POST', body: form })
+}
+
 export async function importInitialExcel(file, token = '') {
   const form = new FormData()
   form.append('file', file)

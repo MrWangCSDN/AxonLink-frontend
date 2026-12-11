@@ -40,6 +40,15 @@ describe('replayDatabaseComparison api', () => {
     global.fetch = vi.fn()
   })
 
+  it('uploads a BD backfill script through the authenticated form-data request', async () => {
+    const file = new File(['-- BD TSS BACKFILL V1'], 'tss.sql')
+    await comparisonApi.backfillBdConfigurations(file)
+    const [url, options] = request.mock.calls[0]
+    expect(url).toBe('/ai/parallel-replay/database-comparison-fields/bd-backfill')
+    expect(options.method).toBe('POST')
+    expect(options.body.get('file')).toBe(file)
+  })
+
   it('manages named configurations through independent routes and downloads a fixed revision', async () => {
     for (const name of ['listScriptConfigurations', 'getScriptConfiguration', 'createScriptConfiguration', 'updateScriptConfiguration', 'importScriptConfigurationTables', 'downloadScriptConfiguration']) {
       expect(comparisonApi[name], name).toBeTypeOf('function')

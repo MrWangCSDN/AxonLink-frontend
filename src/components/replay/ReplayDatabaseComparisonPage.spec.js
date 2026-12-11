@@ -22,6 +22,7 @@ vi.mock('../../api/replayDatabaseComparison.js', () => ({
   loadVersions: vi.fn(),
   loadVersionHeaderFilterOptions: vi.fn(),
   importInitialExcel: vi.fn(),
+  backfillBdConfigurations: vi.fn(),
   loadRegistration: vi.fn(),
   loadRegistrationAudits: vi.fn(),
   reregisterRegistration: vi.fn(),
@@ -59,6 +60,31 @@ describe('ReplayDatabaseComparisonPage', () => {
       globalFieldCount: totals.globalFieldCount ?? items.reduce((count, item) => count + Number(item.fieldCount || 0), 0),
     })
   }
+
+  it('submits the selected BD file once, shows skipped identities and reloads changed registrations', async () => {
+    useRealMode()
+    comparisonApi.backfillBdConfigurations.mockResolvedValue({
+      updated: 1, unchanged: 2, skipped: 1,
+      items: [{ sourceTableName: 'acct', comparisonCode: 'acct_3', status: 'SKIPPED', message: '未匹配' }],
+    })
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    const searchCalls = comparisonApi.searchRegistrations.mock.calls.length
+    await wrapper.get('[data-testid="open-bd-backfill"]').trigger('click')
+    const submit = wrapper.get('[data-testid="submit-bd-backfill"]')
+    expect(submit.element.disabled).toBe(true)
+    const file = new File(['-- BD TSS BACKFILL V1'], 'tss.sql')
+    const input = wrapper.get('[data-testid="bd-backfill-file"]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    await input.trigger('change')
+    await submit.trigger('click')
+    await flushPromises()
+    expect(comparisonApi.backfillBdConfigurations).toHaveBeenCalledWith(file)
+    expect(wrapper.get('[role="status"]').text()).toContain('已更新 1 项，相同 2 项，跳过 1 项')
+    expect(wrapper.get('.backfill-skipped').text()).toContain('acct_3')
+    expect(submit.element.disabled).toBe(true)
+    expect(comparisonApi.searchRegistrations.mock.calls.length).toBe(searchCalls + 1)
+  })
 
   it('shows all technology owners from the personnel list without appending employee numbers',async()=>{
     const owners='杨慧(yangh15)、于耀望(yuyc2)、刁海强(diaohq)'
@@ -832,6 +858,23 @@ describe('ReplayDatabaseComparisonPage', () => {
     expect(detail.findAll('.is-missing-in-base')).toHaveLength(0)
     wrapper.unmount()
   })
+  it('shows the effective BD field settings in registration details', async () => {
+    useRealMode([registrationRow])
+    comparisonApi.loadRegistration.mockResolvedValue({ ...registrationRow,
+      fields: [{ columnName: 'ID', comparisonOrder: 1 }],
+      bdTssOverrides: { fields: { id: { type: '2', oldIndex: { baseline: 2, value: 4 }, newIndex: { baseline: 1, value: null } } } },
+    })
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="view-registration-acct"]').trigger('click')
+    await flushPromises()
+    const field = wrapper.get('[data-testid="detail-field-ID"]').text()
+    expect(field).toContain('类型 数值')
+    expect(field).toContain('目标位置 未设置')
+    expect(field).not.toContain('源位置')
+    wrapper.unmount()
+  })
+
   it('shows sample limit after query condition and in details without partition controls', async () => {
     useRealMode([registrationRow])
     comparisonApi.loadRegistration.mockResolvedValue({ ...registrationRow, fields: [] })

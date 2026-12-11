@@ -49,13 +49,16 @@ describe('ReplayDatabaseComparisonAuditDialog', () => {
     const beforeSql = 'select currency, sum(amount) as total_amt\nfrom acct group by currency'
     const afterSql = `${beforeSql} having sum(amount) > 0`
     const wrapper = mount(ReplayDatabaseComparisonAuditDialog, { props: { tableName: 'sql_one', events: [{
-      id: 201, operation: 'UPDATE', operatedAt: '2026-11-10 21:00:00', operatorName: '张三',
+      id: 201, operation: 'UPDATE', reason: 'bd回补', operatedAt: '2026-11-10 21:00:00', operatorName: '张三',
       details: [
         { id: 1, changeType: 'MODIFY', fieldCode: 'customSql', fieldLabel: '自定义 SQL', beforeValue: beforeSql, afterValue: afterSql },
         { id: 2, changeType: 'MODIFY', fieldCode: 'comparisonKey', fieldLabel: '结果比对键', beforeValue: 'currency', afterValue: 'currency、branch' },
+        { id: 3, changeType: 'MODIFY', fieldCode: 'partitionNum', fieldLabel: '读取分区数', beforeValue: '1', afterValue: '8' },
       ],
     }] } })
     await wrapper.get('[data-testid="toggle-audit-event-201"]').trigger('click')
+    expect(wrapper.get('[data-testid="toggle-audit-event-201"]').text()).toContain('修改 · bd回补')
+    expect(wrapper.get('[data-testid="audit-detail-201-3"]').text()).toContain('读取分区数')
     expect(wrapper.get('[data-testid="audit-detail-201-1"]').text()).toContain(afterSql)
     expect(wrapper.get('[data-testid="audit-detail-201-2"]').text()).toContain('结果比对键')
     await wrapper.get('[data-testid="copy-audit-event-201"]').trigger('click')

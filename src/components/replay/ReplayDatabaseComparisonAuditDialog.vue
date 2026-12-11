@@ -24,7 +24,7 @@
             </button>
             <div v-if="expandedGroupKeys.has(groupKey(group))" class="audit-event-list">
               <article v-for="event in sortedGroupEvents(group)" :key="event.id" class="audit-event" :class="eventClass(event.operation)" data-testid="audit-event" :data-event-id="event.id">
-                <button class="audit-event-summary" type="button" :data-testid="`toggle-audit-event-${event.id}`" @click="toggleEvent(event)"><span class="operation-badge">{{ operationLabel(event.operation) }}</span><span>{{ eventOperatorLabel(event) }}</span><time>{{ event.operatedAt }}</time><em>{{ detailCountLabel(event) }}</em><b>{{ expandedIds.has(event.id) ? '收起' : '展开' }}</b></button>
+                <button class="audit-event-summary" type="button" :data-testid="`toggle-audit-event-${event.id}`" @click="toggleEvent(event)"><span class="operation-badge">{{ operationLabel(event.operation) }}{{ event.reason === 'bd回补' ? ' · bd回补' : '' }}</span><span>{{ eventOperatorLabel(event) }}</span><time>{{ event.operatedAt }}</time><em>{{ detailCountLabel(event) }}</em><b>{{ expandedIds.has(event.id) ? '收起' : '展开' }}</b></button>
                 <div v-if="expandedIds.has(event.id)" class="audit-details">
                   <div class="audit-detail-header"><span v-for="column in ['操作人', '动作', '字段', '修改前', '修改后', '时间']" :key="column">{{ column }}</span></div>
                   <div v-for="detail in visibleDetails(event)" :key="detail.id" class="audit-detail-row" :data-testid="`audit-detail-${event.id}-${detail.id}`"><span>{{ eventOperatorLabel(event) }}</span><span>{{ changeLabel(detail.changeType) }}</span><span>{{ detailLabel(detail) }}</span><span class="audit-detail-value">{{ displayValue(detail.beforeValue, detail) }}</span><span class="audit-detail-value">{{ displayValue(detail.afterValue, detail) }}</span><span>{{ event.operatedAt }}</span></div>
@@ -37,7 +37,7 @@
           </article>
           <template v-else>
             <article v-for="event in sortedGroupEvents(group)" :key="event.id" class="audit-event" :class="eventClass(event.operation)" data-testid="audit-event" :data-event-id="event.id">
-              <button class="audit-event-summary" type="button" :data-testid="`toggle-audit-event-${event.id}`" @click="toggleEvent(event)"><span class="operation-badge">{{ operationLabel(event.operation) }}</span><span>{{ eventOperatorLabel(event) }}</span><time>{{ event.operatedAt }}</time><em>{{ detailCountLabel(event) }}</em><b>{{ expandedIds.has(event.id) ? '收起' : '展开' }}</b></button>
+              <button class="audit-event-summary" type="button" :data-testid="`toggle-audit-event-${event.id}`" @click="toggleEvent(event)"><span class="operation-badge">{{ operationLabel(event.operation) }}{{ event.reason === 'bd回补' ? ' · bd回补' : '' }}</span><span>{{ eventOperatorLabel(event) }}</span><time>{{ event.operatedAt }}</time><em>{{ detailCountLabel(event) }}</em><b>{{ expandedIds.has(event.id) ? '收起' : '展开' }}</b></button>
               <div v-if="expandedIds.has(event.id)" class="audit-details">
                 <div class="audit-detail-header"><span v-for="column in ['操作人', '动作', '字段', '修改前', '修改后', '时间']" :key="column">{{ column }}</span></div>
                 <div v-for="detail in visibleDetails(event)" :key="detail.id" class="audit-detail-row" :data-testid="`audit-detail-${event.id}-${detail.id}`"><span>{{ eventOperatorLabel(event) }}</span><span>{{ changeLabel(detail.changeType) }}</span><span>{{ detailLabel(detail) }}</span><span class="audit-detail-value">{{ displayValue(detail.beforeValue, detail) }}</span><span class="audit-detail-value">{{ displayValue(detail.afterValue, detail) }}</span><span>{{ event.operatedAt }}</span></div>
@@ -72,8 +72,8 @@ const changeLabel = changeType => ({ ADD: '新增', MODIFY: '修改', DELETE: '�
 const eventClass = operation => ({ 'is-delete': operation === 'DELETE', 'is-reregister': operation === 'REREGISTER' })
 const displayValue = (value, detail) => value === null || value === undefined || value === '' ? '—'
   : detail?.fieldCode === 'sampleLimit' || detail?.fieldLabel === '样本数' ? formatSampleLimit(value) : value
-// Older audit entries still contain the retired partition setting; keep it out of display and copy.
-const visibleDetails = event => (event.details || []).filter(detail =>
+// BD records the effective TSS read partition count even when the native setting is retired.
+const visibleDetails = event => event.reason === 'bd回补' ? event.details || [] : (event.details || []).filter(detail =>
   detail.fieldCode !== 'partitionNum' && !['分区数', '读取分区数'].includes(detail.fieldLabel))
 const detailCountLabel = event => event.details ? `本次变更 ${visibleDetails(event).length} 项` : '查看变更明细'
 const sortEvents = events => [...events].sort((left, right) => right.operatedAt.localeCompare(left.operatedAt) || Number(right.id) - Number(left.id))

@@ -14,6 +14,7 @@
         <button type="button" class="outlined" data-testid="global-audit-query" @click="openGlobalAudit">审计日志查询</button>
         <button type="button" data-testid="reset-filters" @click="resetFilters">重置筛选条件</button>
         <button type="button" class="outlined" data-testid="open-initial-import" @click="openInitialImport">初始化导入</button>
+        <button type="button" class="outlined" data-testid="open-bd-backfill" @click="openBdBackfill">bd工程脚本回补</button>
         <button type="button" class="primary" data-testid="add-registration" @click="openAddEditor">＋ 新增登记</button>
       </div>
     </header>
@@ -204,6 +205,27 @@
         <button type="button" data-testid="next-page" title="下一页" :disabled="page === pageCount" @click="goToPage(page + 1)">›</button>
       </div>
     </footer>
+    <div v-if="backfillOpen" class="page-dialog-backdrop">
+      <section class="page-dialog initial-import-dialog" role="dialog" aria-modal="true" aria-labelledby="bd-backfill-title">
+        <header><h3 id="bd-backfill-title">bd工程脚本回补</h3><button type="button" aria-label="关闭回补窗口" :disabled="backfilling" @click="backfillOpen = false">×</button></header>
+        <div class="initial-import-body">
+          <label>BD 核对工作台导出的 TSS 配置脚本
+            <input type="file" accept=".sql" data-testid="bd-backfill-file" :disabled="backfilling" @change="selectBackfillFile" />
+          </label>
+          <p v-if="!backfillResult">按来源表和表内下标匹配已有登记，仅更新有差异的配置。</p>
+          <p v-if="backfillError" role="alert" class="initial-import-message is-error">{{ backfillError }}</p>
+          <template v-if="backfillResult">
+            <p role="status">已更新 {{ backfillResult.updated }} 项，相同 {{ backfillResult.unchanged }} 项，跳过 {{ backfillResult.skipped }} 项。</p>
+            <ul v-if="backfillResult.skipped" class="backfill-skipped">
+              <li v-for="item in backfillResult.items.filter(i => i.status === 'SKIPPED')" :key="JSON.stringify([item.sourceTableName, item.comparisonCode])">{{ item.sourceTableName }} / {{ item.comparisonCode }} — {{ item.message }}</li>
+            </ul>
+          </template>
+        </div>
+        <footer><button type="button" :disabled="backfilling" @click="backfillOpen = false">关闭</button>
+          <button type="button" class="primary" data-testid="submit-bd-backfill" :disabled="!backfillFile || backfilling || !!backfillResult" @click="submitBackfill">{{ backfilling ? '回补中…' : '执行回补' }}</button>
+        </footer>
+      </section>
+    </div>
     <div v-if="initialImportOpen" class="page-dialog-backdrop" data-testid="initial-import-backdrop">
       <section class="page-dialog initial-import-dialog" data-testid="initial-import-dialog" role="dialog" aria-modal="true">
         <header><h3>初始化导入</h3><button type="button" aria-label="关闭初始化导入" :disabled="initialImporting" @click="closeInitialImport">×</button></header>
@@ -311,7 +333,7 @@
               :key="field.name"
               :data-testid="`detail-field-${field.name}`"
               :class="{ 'is-missing-in-base': isMissingFields(detailRegistration) && isFieldMissingInBase(detailRegistration, field) }"
-            >{{ formatField(field) }}<b v-if="selectedIndexFieldLabel(detailRegistration, field)" :class="detailRegistration.comparisonKey?.indexType === 'UNIQUE_INDEX' ? 'comparison-key-badge' : 'primary-key-badge'">{{ selectedIndexFieldLabel(detailRegistration, field) }}</b><b v-if="isMissingFields(detailRegistration) && isFieldMissingInBase(detailRegistration, field)">母库已删除</b></span>
+            >{{ formatField(field) }}<small v-if="field.tssDetails">{{ field.tssDetails }}</small><b v-if="selectedIndexFieldLabel(detailRegistration, field)" :class="detailRegistration.comparisonKey?.indexType === 'UNIQUE_INDEX' ? 'comparison-key-badge' : 'primary-key-badge'">{{ selectedIndexFieldLabel(detailRegistration, field) }}</b><b v-if="isMissingFields(detailRegistration) && isFieldMissingInBase(detailRegistration, field)">母库已删除</b></span>
           </dd>
           <dt>比对范围</dt><dd class="detail-scope">
             <template v-if="detailRegistration.customSql">
@@ -384,6 +406,7 @@ import {
   deleteRegistration as deleteRegistrationApi,
   generateVersion,
   importInitialExcel,
+  backfillBdConfigurations,
   loadAuditDetails,
   loadBaseColumns,
   loadBaseKeys,
@@ -464,6 +487,11 @@ const auditError = ref('')
 let auditRequestSequence = 0
 const deleteTarget = ref(null)
 const copiedCellKey = ref('')
+const backfillOpen = ref(false)
+const backfilling = ref(false)
+const backfillFile = ref(null)
+const backfillError = ref('')
+const backfillResult = ref(null)
 const initialImportOpen = ref(false)
 const initialImportFileInput = ref(null)
 const initialImportFile = ref(null)
@@ -641,6 +669,24 @@ const mapField = field => ({
   existsInBase: field.existsInBase,
   missingInBase: field.existsInBase === false || Boolean(field.missingInBase),
 })
+const tssTypeLabels = { 1: '字符', 2: '数值', 3: '日期', 4: '时间' }
+const registrationFields = registration => {
+  const fields = (registration.fields || []).map(mapField)
+  const overrides = registration.bdTssOverrides?.fields
+  if (!overrides) return fields
+  const ordered = [...fields].sort((a, b) => a.comparisonOrder - b.comparisonOrder)
+  for (const [index, field] of ordered.entries()) {
+    const change = overrides[field.name.toLowerCase()]
+    if (!change) continue
+    const labels = []
+    if (change.type) labels.push(`类型 ${tssTypeLabels[change.type] || change.type}`)
+    if (change.oldIndex?.baseline === index + 1) labels.push(`源位置 ${change.oldIndex.value ?? '未设置'}`)
+    if (change.newIndex?.baseline === index + 1) labels.push(`目标位置 ${change.newIndex.value ?? '未设置'}`)
+    if (change.memo?.baseline === (field.comment.trim() || field.name)) labels.push(`备注 ${change.memo.value || '无'}`)
+    if (labels.length) field.tssDetails = `TSS · ${labels.join(' · ')}`
+  }
+  return fields
+}
 const formatPerson = (name, username, employeeNumber) => {
   const displayName = String(name || '').trim()
   const account = String(username || employeeNumber || '').trim()
@@ -664,7 +710,7 @@ const mapRegistration = registration => ({
   tableName: registration.tableName,
   tableComment: registration.tableComment || '',
   domain: registration.domainName || registration.domain || '',
-  fields: (registration.fields || []).map(mapField),
+  fields: registrationFields(registration),
   reviser: formatPerson(registration.reviserName, registration.reviserUsername, registration.reviserEmpNo)
     || registration.reviser || '',
   reviserEmpNo: registration.reviserEmpNo,
@@ -1149,6 +1195,32 @@ const loadPage = async () => {
     serverGlobalCustomSqlCount.value = Number(result.globalCustomSqlCount || 0)
   } catch (error) { pageError.value = error?.message || '登记清单加载失败，请重试' }
 }
+const openBdBackfill = () => {
+  invalidateEditorLoad()
+  backfillFile.value = null
+  backfillError.value = ''
+  backfillResult.value = null
+  backfillOpen.value = true
+}
+const selectBackfillFile = event => {
+  backfillFile.value = event.target.files?.[0] || null
+  backfillError.value = ''
+  backfillResult.value = null
+}
+const submitBackfill = async () => {
+  if (!backfillFile.value || backfilling.value || backfillResult.value) return
+  backfilling.value = true
+  backfillError.value = ''
+  try {
+    backfillResult.value = await backfillBdConfigurations(backfillFile.value)
+    if (backfillResult.value.updated) await loadPage()
+  } catch (error) {
+    backfillError.value = error.message || '回补失败'
+  } finally {
+    backfilling.value = false
+  }
+}
+
 const openInitialImport = () => {
   invalidateEditorLoad()
   initialImportOpen.value = true
@@ -1313,6 +1385,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.backfill-skipped { max-height: 35vh; overflow: auto; overflow-wrap: anywhere; }
 .table-name-content .configuration-identity { display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
 .configuration-identity code { color: var(--text-muted); font-size: 11px; }
 .sql-badge { display: inline-block; padding: 1px 5px; border-radius: 3px; background: var(--bg-domain-active); color: var(--text-active); font-size: 11px; }
@@ -1326,7 +1399,7 @@ onMounted(async () => {
 .api-error { margin: 0 22px 10px; padding: 8px 10px; color: #9f2f2c; background: #fff1f0; border-left: 4px solid #d94a47; }
 .page-dialog .api-error, .replay-header-filter-panel .api-error { margin: 8px 0; }
 .nav-button { display: none; }
-.toolbar-actions { display: flex; gap: 8px; margin-left: auto; }
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .toolbar-actions button, .pager button { padding: 7px 11px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-card); color: var(--text-secondary); }
 .toolbar-actions .outlined { border-color: var(--text-active); color: var(--text-active); }
 .toolbar-actions .primary, .pager .active { border-color: #168478; color: #fff; background: #168478; }

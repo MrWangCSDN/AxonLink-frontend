@@ -12,13 +12,13 @@
         <label class="target-toggle"><input type="checkbox" data-testid="separate-target-sql" :checked="separateTarget" :disabled="saving || preparingDraft" @change="setSeparateTarget($event.target.checked)" />为目标库单独设置 SQL</label>
         <template v-if="separateTarget">
           <label>目标库 SQL<textarea v-model="targetDraft" data-testid="custom-sql-target-text" rows="8" spellcheck="false" :disabled="saving" /></label>
-          <p class="help">两条 SQL 都在 BASE 母库校验。参与比对的列须同名且类型兼容，列顺序可不同。可用 AS 对齐两侧列名，包括主键或唯一索引的字段。</p>
+          <p class="help">两侧 SQL 必须归属同一张主表，全部结果列名要一一对应且类型兼容，列顺序可不同。普通字段可用 AS 对齐，例如 old_amt AS balance 和 new_amt AS balance。</p>
         </template>
-        <p class="help">源库查询外层 FROM 的第一张表决定登记表、领域和报表归属。可用 JOIN 或逗号关联多张基础表，并选择关联表字段参与比对。同名输出请用 AS 设置不同的英文别名。</p>
+        <p class="help">外层 FROM 的第一张表决定登记表、领域和报表归属。JOIN 和 EXISTS 可用于筛选，查询结果只允许引用主表字段。所有 SQL 都要能在 BASE 母库通过 EXPLAIN。</p>
         <details class="help"><summary>关联查询、子查询和行数范围</summary>
           <p>表名不带 schema，涉及的基础表都须在同一 BASE schema 可见。外层 WHERE 支持用 AND、OR、NOT 组合单层 EXISTS / NOT EXISTS。内层可用 SELECT 1 或 SELECT * 关联多张表，筛选符合条件的外层记录。</p>
           <p>计算列需设置唯一英文别名。限制行数时，在外层使用 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY。当前不支持 OFFSET / FETCH、IN 子查询、FROM 派生表、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。</p>
-          <p>结果比对键只接受完整主键或唯一索引。BD 归一化后的组合键 JSON 最长为 1000 个字符。</p>
+          <p>结果比对键必须直接返回完整主键或唯一索引并保留原名。例如 a AS a1 只能作普通字段，b AS a 也不能代替主键 a。BD 归一化后的组合键 JSON 最长为 1000 个字符。</p>
         </details>
         <section v-if="hasPendingLegacyLimit" class="legacy-range" data-testid="legacy-sql-limit" role="status">
           <p>历史范围尚未带入：按已保存结果键排序后 LIMIT {{ pendingLegacyLimit }}。请先校验 SQL，再选择如何处理历史范围。</p>
@@ -57,8 +57,7 @@
               <option v-for="option in keyOptions" :key="option.indexName" :value="option.indexName">{{ option.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引' }} · {{ option.indexName }}（{{ option.columnNames.join(', ') }}）</option>
             </select>
           </label>
-          <p v-if="!separateTarget" class="help">默认优先选完整主键，也可选完整唯一索引，整组键列自动参与比对。外层关联多表时，直接选出登记表的键列（如 a.id），可用 AS 改名。外层只有一张表时，键列沿用来源字段名。</p>
-          <p v-if="separateTarget" class="help">两侧分别从各自外层 FROM 第一张表直接选出完整主键或唯一索引。可用 AS 对齐键列名称，整组键列都会参与比对。</p>
+          <p class="help">业务键必须保留原名。只有一组完整键时自动勾选，有多组时请选择一组，整组键列都会参与比对。</p>
           <p class="help">同一键值可能因一对多关联返回多行。逐笔比对时，请从有明细键的表开始写 FROM。只需按关联记录筛选时可使用 EXISTS。</p>
           <div class="columns-scroll"><table>
             <thead><tr><th>参与比对</th><th>结果字段</th><th>类型</th><th>结果比对键</th></tr></thead>
@@ -372,8 +371,7 @@ const analyze = async () => {
       preferredKey = matches.find(option => option.indexType === 'PRIMARY_KEY')
         || (matches.length === 1 ? matches[0] : null)
     } else {
-      preferredKey = options.find(option => option.indexType === 'PRIMARY_KEY')
-        || (options.length === 1 ? options[0] : null)
+      preferredKey = options.length === 1 ? options[0] : null
     }
     if (preferredKey) selectIndex(preferredKey.indexName)
     await reloadConfigurations()

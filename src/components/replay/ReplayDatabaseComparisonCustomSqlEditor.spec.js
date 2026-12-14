@@ -38,21 +38,21 @@ const parse = async wrapper => {
 }
 
 describe('custom SQL registration editor', () => {
-  const targetSql = sql.replace('sum(amount)', 'sum(balance)').replace('from acct ', 'from acct_bal ')
-  const dualAnalysis = { ...analysis, targetSql, targetTableName: 'acct_bal', targetResultColumns: columns }
+  const targetSql = sql.replace('sum(amount)', 'sum(balance)')
+  const dualAnalysis = { ...analysis, targetSql, targetTableName: 'acct', targetResultColumns: columns }
   const dualRegistration = { ...existingConfigurations[1], customSql: dualAnalysis, comparisonKey: primary }
   const toggleTarget = wrapper => wrapper.get('[data-testid="separate-target-sql"]')
   const targetInput = wrapper => wrapper.get('[data-testid="custom-sql-target-text"]')
   const analyzeButton = wrapper => wrapper.get('[data-testid="analyze-custom-sql"]')
   const saveButton = wrapper => wrapper.get('[data-testid="save-custom-sql"]')
 
-  it('registers a joined field and attributes the configuration to the first outer table', async () => {
-    const joined = 'SELECT a.id, b.name AS branch_name FROM account a JOIN branch b ON b.id = a.branch_id'
+  it('registers a main-table field while using a join and EXISTS to filter rows', async () => {
+    const joined = 'SELECT a.id, a.name AS account_name FROM account a JOIN branch b ON b.id = a.branch_id'
       + ' WHERE EXISTS (SELECT 1 FROM account_tag t JOIN tag_rule r ON r.id = t.rule_id WHERE t.account_id = a.id)'
     const resultKey = { indexType: 'PRIMARY_KEY', indexName: 'account_pk', columnNames: ['id'] }
     analyze.mockResolvedValue({ sql: joined, sourceTableName: 'account', domainName: '存款组',
       keyOptions: [resultKey], resultColumns: [
-        { columnName: 'id', dataType: 'BIGINT' }, { columnName: 'branch_name', dataType: 'VARCHAR' },
+        { columnName: 'id', dataType: 'BIGINT' }, { columnName: 'account_name', dataType: 'VARCHAR' },
       ] })
     const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
     expect(wrapper.text()).toContain('外层 FROM 的第一张表')
@@ -63,7 +63,7 @@ describe('custom SQL registration editor', () => {
     expect(wrapper.get('.source-metadata').text()).toContain('存款组')
     await saveButton(wrapper).trigger('click')
     expect(wrapper.emitted('save')[0][0]).toMatchObject({ sql: joined, sourceTableName: 'account',
-      fieldNames: ['id', 'branch_name'], resultKeyColumns: ['id'] })
+      fieldNames: ['id', 'account_name'], resultKeyColumns: ['id'] })
   })
 
   it('starts with shared SQL and seeds a separate target once, restoring its draft on subsequent toggles', async () => {
@@ -441,7 +441,7 @@ describe('custom SQL registration editor', () => {
     expect(payload).not.toHaveProperty('version')
   })
 
-  it.each([[primary, alternate], [alternate, primary]])('defaults to the primary key and allows selecting a complete unique index (%j)', async (...options) => {
+  it.each([[primary, alternate], [alternate, primary]])('requires a choice among complete keys before saving (%j)', async (...options) => {
     analyze.mockResolvedValue({ ...analysis, keyOptions: options })
     const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
     await parse(wrapper)
@@ -449,8 +449,9 @@ describe('custom SQL registration editor', () => {
     expect(picker.text()).toContain('acct_pk')
     expect(picker.text()).toContain('acct_uq')
     expect(picker.text()).toContain('total_amt, currency')
-    expect(picker.element.value).toBe('acct_pk')
-    expect(wrapper.get('[data-testid="save-custom-sql"]').element.disabled).toBe(false)
+    expect(picker.element.value).toBe('')
+    expect(saveButton(wrapper).element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="sql-key-currency"]').element.checked).toBe(false)
     await wrapper.get('[data-testid="sql-select-total_amt"]').setValue(false)
     await picker.setValue(alternate.indexName)
     expect(wrapper.get('[data-testid="sql-select-total_amt"]').element.checked).toBe(true)
@@ -464,7 +465,9 @@ describe('custom SQL registration editor', () => {
     await wrapper.get('[data-testid="custom-sql-text"]').setValue(sql + ' ')
     await wrapper.get('[data-testid="analyze-custom-sql"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('acct_pk')
+    expect(wrapper.get('[data-testid="sql-source-index"]').element.value).toBe('')
+    await wrapper.get('[data-testid="sql-source-index"]').setValue(primary.indexName)
+    expect(saveButton(wrapper).element.disabled).toBe(false)
   })
 
   it.each([

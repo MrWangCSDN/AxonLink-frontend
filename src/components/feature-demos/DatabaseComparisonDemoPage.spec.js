@@ -33,7 +33,12 @@ describe('DatabaseComparisonDemoPage', () => {
     expect(html).toContain('两条 SQL 都在 BASE 母库校验')
     const guide = new DOMParser().parseFromString(html, 'text/html')
     const example = guide.querySelector('#custom-sql details pre')?.textContent
-    expect(example).toMatch(/FROM account a\s+JOIN branch b/)
+    const instructions = guide.querySelector('#custom-sql')?.textContent
+    expect(instructions).toContain('同一张主表')
+    expect(instructions).toContain('多组时手动选择')
+    expect(instructions).toContain('保留原名')
+    expect(instructions).toContain('EXPLAIN')
+    expect(example).toMatch(/^SELECT a\.id, a\.account_no, a\.amount, a\.currency\s+FROM account a\s+JOIN branch b/)
     expect(example).toMatch(/WHERE EXISTS \(\s*SELECT 1\s+FROM account_tag t\s+JOIN tag_rule r/)
     expect(wrapper.get('[data-testid="demo-frame"]').attributes('title')).toBe('数据库比对功能演示')
     expect(wrapper.get('[role="status"]').text()).toContain('加载')

@@ -14,10 +14,11 @@
           <label>目标库 SQL<textarea v-model="targetDraft" data-testid="custom-sql-target-text" rows="8" spellcheck="false" :disabled="saving" /></label>
           <p class="help">两侧 SQL 必须归属同一张主表，全部结果列名要一一对应且类型兼容，列顺序可不同。普通字段可用 AS 对齐，例如 old_amt AS balance 和 new_amt AS balance。</p>
         </template>
-        <p class="help">外层 FROM 的第一张表决定登记表、领域和报表归属。JOIN 和 EXISTS 可用于筛选，查询结果只允许引用主表字段。所有 SQL 都要能在 BASE 母库通过 EXPLAIN。</p>
+        <p class="help">外层 FROM 的第一张表决定登记表、领域和报表归属。JOIN 和 EXISTS 可筛选记录，分组汇总列可与主表字段共同计算。所有 SQL 都须通过 BASE 母库的 EXPLAIN 校验。</p>
         <details class="help"><summary>关联查询、子查询和行数范围</summary>
           <p>表名不带 schema，涉及的基础表都须在同一 BASE schema 可见。外层 WHERE 支持用 AND、OR、NOT 组合单层 EXISTS / NOT EXISTS。内层可用 SELECT 1 或 SELECT * 关联多张表，筛选符合条件的外层记录。</p>
-          <p>计算列需设置唯一英文别名。限制行数时，在外层使用 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY。当前不支持 OFFSET / FETCH、IN 子查询、FROM 派生表、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。</p>
+          <p>汇总明细时，在 LEFT JOIN 或 INNER JOIN 右侧的单表子查询中先按关联键 GROUP BY，给 SUM、COUNT、AVG、MIN 或 MAX 设置别名，再用 ON 关联。外层示例为 <code>a.amount + COALESCE(g.delta, 0) AS amount</code>。不能直接输出关联表字段或单独的汇总列。</p>
+          <p>计算列需设置唯一英文别名。限制行数时，在外层使用 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY。当前不支持 OFFSET / FETCH、IN 子查询、以子查询作为外层首表、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。</p>
           <p>结果比对键必须直接返回完整主键或唯一索引并保留原名。例如 a AS a1 只能作普通字段，b AS a 也不能代替主键 a。BD 归一化后的组合键 JSON 最长为 1000 个字符。</p>
         </details>
         <section v-if="hasPendingLegacyLimit" class="legacy-range" data-testid="legacy-sql-limit" role="status">

@@ -143,7 +143,18 @@ WHERE EXISTS (
     JOIN tag_rule r ON r.id = t.rule_id
     WHERE t.account_id = a.id AND r.enabled = 'Y'
 )</pre></div>
-<p>外层和 EXISTS / NOT EXISTS 内都可以用 JOIN 或逗号关联同一 BASE schema 下的基础表。关联表仅用于筛选，结果列只能引用主表字段。要逐笔比对交易，请把明细表放在外层 FROM 首位，直接选出其完整主键或唯一索引。</p>
+<p>外层和 EXISTS / NOT EXISTS 内都可以用 JOIN 或逗号关联同一 BASE schema 下的基础表。普通关联表的字段只用于筛选。要逐笔比对交易，请把明细表放在外层 FROM 首位，直接选出其完整主键或唯一索引。</p>
+</details>
+<details><summary>如何把多笔调整合并到账户余额？</summary>
+<p>先按账号汇总调整明细，再与账户表关联。余额为 100 元，有两笔调整分别为 5 元和 3 元时，只返回一条 108 元的记录。没有调整时，COALESCE 把空值按 0 计算，余额仍为 100 元。</p>
+<div class="condition-box"><div class="condition-label">按账号汇总，再计算比对金额</div><pre>SELECT a.id, a.amount + COALESCE(g.delta, 0) AS amount
+FROM account a
+LEFT JOIN (
+    SELECT d.account_id, SUM(d.amount) AS delta
+    FROM adjustment d
+    GROUP BY d.account_id
+) g ON g.account_id = a.id</pre></div>
+<p>子查询从一张基础表读取，用 LEFT JOIN 或 INNER JOIN 关联。分组汇总列可与主表字段共同计算，不能单独输出。结果比对键应选主表的完整主键或唯一索引，本例为 id。计算列 amount 只作普通比对字段。</p>
 </details>
 <details><summary>SQL 写法的简要边界</summary><p>基础表名不带 schema。外层 WHERE 支持单层 EXISTS / NOT EXISTS，内层使用 SELECT 1 或 SELECT *。外层 LIMIT 支持 1–10,000,000 的整数，建议使用稳定的 ORDER BY。OFFSET / FETCH、LIMIT ALL 和内层 LIMIT 暂不支持。</p></details>
 <aside class="speaker"><b>本页讲解</b>“这次只核对在账账户，就把条件写到WHERE。LIMIT是参与范围，样本是保留多少差异明细。解析完确认完整键，再看保存方式：增加场景选新增，修改原规则选覆盖，最后看页脚标识再保存。”</aside></section>
@@ -277,7 +288,7 @@ var features=[
   "SQL",
   "自定义 SQL 登记",
   "默认共用一条 SELECT，目标库可单独填写 SQL。两侧主表、全部结果列名须一致，类型须兼容。",
-  "两侧 SQL 均须通过 BASE 母库的 EXPLAIN。结果只引用外层首表的字段，普通列可用 AS 对齐。"
+  "两侧 SQL 均须通过 BASE 母库的 EXPLAIN。首表字段可与关联子查询的分组汇总列共同计算，普通列可用 AS 对齐。"
  ],
  [
   "SQL",

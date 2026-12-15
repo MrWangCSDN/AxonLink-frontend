@@ -331,13 +331,17 @@ const initiator = ref('')
 const curApprover = ref('')
 // v3：每页条数可选（20/50/100），服务端分页
 const domains = ref([]); const bizTypes = ref([]); const page = ref(0); const pageSize = ref(50)
-// v2：轮次（后端升序返回；下拉倒序展示，默认选最新一轮）
+// 轮次按导入时间升序返回，下拉倒序展示，默认选全局最新一轮
 const rounds = ref([]); const roundSel = ref(props.filter?.target?.round || props.filter?.round || '')
 watch(roundSel, round => emit('update:round', round), { immediate: true })
 const roundsDesc = computed(() => rounds.value.slice().reverse())
-// 仅「最新一轮」可改「已优化」；选中历史轮次时按钮隐藏（只读）。后端升序返回，末位=最新。
-const isLatestRound = computed(() =>
-  rounds.value.length > 0 && roundSel.value === rounds.value[rounds.value.length - 1])
+function roundPrefix(round) {
+  return round.match(/^[A-Za-z]+/)?.[0].toLowerCase() || ''
+}
+const isLatestRound = computed(() => {
+  const prefix = roundPrefix(roundSel.value)
+  return roundsDesc.value.find(round => roundPrefix(round) === prefix) === roundSel.value
+})
 
 /* 状态合一 → 原两参数（互斥后一条 SQL 只在一条路线上；未处理=两边都 NONE，后端本就支持同时 AND） */
 function statusParams() {
@@ -830,6 +834,7 @@ async function doOptimize() {
     await markSlowSqlOptimized({
       serviceName: optimizeRow.value.service_name,
       abstractHash: optimizeRow.value.abstract_hash,
+      round: optimizeRow.value.round,
       note,
     })
     optimizeOpen.value = false
@@ -849,7 +854,7 @@ async function revokeOptimize(it) {
     '撤销人与时间将记录到优化路线（可悬浮查看），历史不会被删除。')
   if (!ok) return
   try {
-    await revokeSlowSqlOptimized({ serviceName: it.service_name, abstractHash: it.abstract_hash })
+    await revokeSlowSqlOptimized({ serviceName: it.service_name, abstractHash: it.abstract_hash, round: it.round })
     await reload()
   } catch (e) {
     alert(`撤销失败：${e?.message || e}`)

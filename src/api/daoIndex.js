@@ -604,7 +604,7 @@ export function listSlowSqlBizTypes() {
   return request(`${PREFIX}/slow-sql/biz-types`)
 }
 
-/** 慢SQL轮次下拉（升序；前端默认选最新=末位） */
+/** 慢SQL轮次按导入时间升序，末位为全局最新；优化操作按轮次前缀分别取最新。 */
 export function listSlowSqlRounds() {
   return request(`${PREFIX}/slow-sql/rounds`)
 }
@@ -669,7 +669,7 @@ export function exportSlowSql(params = {}) {
 /**
  * 标记慢SQL「已优化」（自助，无口令，走 cookie session）。
  * 工号/姓名后端取当前登录用户；note=优化内容(≤200字，必填)。
- * @param {{serviceName:string, abstractHash:string, note:string}} body
+ * @param {{serviceName:string, abstractHash:string, round:string, note:string}} body
  */
 export function markSlowSqlOptimized(body) {
   return request(`${PREFIX}/slow-sql/optimize`, {
@@ -678,7 +678,9 @@ export function markSlowSqlOptimized(body) {
   })
 }
 
-/** 撤销优化（互斥出口：生效中想走白名单须先撤销；后端记撤销人工号/姓名+时间，路线留痕）。 */
+/** 撤销优化（互斥出口：生效中想走白名单须先撤销；后端记撤销人工号/姓名+时间，路线留痕）。
+ * @param {{serviceName:string, abstractHash:string, round:string}} body
+ */
 export function revokeSlowSqlOptimized(body) {
   return request(`${PREFIX}/slow-sql/optimize/revoke`, {
     method: 'POST',

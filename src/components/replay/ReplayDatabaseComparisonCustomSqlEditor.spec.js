@@ -69,6 +69,27 @@ describe('custom SQL registration editor', () => {
       fieldNames: ['id', 'account_name'], resultKeyColumns: ['id'] })
   })
 
+  it('explains and submits parallel NOT EXISTS predicates with date lookups', async () => {
+    const excluded = days => "NOT EXISTS (SELECT 1 FROM loans d WHERE d.id=a.id"
+      + ` AND d.due_date=(SELECT business_date - INTERVAL '${days} days' FROM calendar))`
+    const query = `SELECT a.id, a.amount FROM loans a WHERE ${excluded(90)} AND ${excluded(91)}`
+    analyze.mockResolvedValue({ sql: query, sourceTableName: 'loans',
+      keyOptions: [{ indexType: 'PRIMARY_KEY', indexName: 'loans_pk', columnNames: ['id'] }],
+      resultColumns: ['id', 'amount'].map(columnName => ({ columnName, dataType: 'NUMERIC' })) })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    const help = wrapper.get('details.help').text()
+    expect(help).toContain('多个并列的 EXISTS / NOT EXISTS')
+    expect(help).toContain("INTERVAL '90 days'")
+    expect(help).toContain('最多返回一行')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(query)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({
+      sql: query, sourceTableName: 'loans', fieldNames: ['id', 'amount'], resultKeyColumns: ['id'],
+    })
+  })
+
   it('submits the full composite key when an aggregate supplies one of its result labels', async () => {
     const query = 'SELECT account_id, MAX(period) AS period, SUM(amount) AS total FROM bills GROUP BY account_id'
     analyze.mockResolvedValue({ sql: query, sourceTableName: 'bills',

@@ -145,6 +145,22 @@ WHERE EXISTS (
 )</pre></div>
 <p>外层和 EXISTS / NOT EXISTS 内都可以用 JOIN 或逗号关联同一 BASE schema 下的基础表。普通关联表的字段只用于筛选。要逐笔比对交易，请把明细表放在外层 FROM 首位，让结果列名覆盖它的完整主键或唯一索引。</p>
 </details>
+<details><summary>如何同时排除业务日期前 90 天和 91 天到期的借据？</summary>
+<p>用 AND 并列两个 NOT EXISTS。只要同一借据有一条记录命中其中任一天，就会被排除。结果字段和比对键仍取自外层借据表。</p>
+<div class="condition-box"><div class="condition-label">按业务日期筛选借据</div><pre>SELECT a.bill_id, a.amount
+FROM loans a
+WHERE NOT EXISTS (
+    SELECT 1 FROM loans d
+    WHERE d.bill_id = a.bill_id
+      AND d.due_date = (SELECT business_date - INTERVAL '90 days' FROM calendar)
+)
+AND NOT EXISTS (
+    SELECT 1 FROM loans d
+    WHERE d.bill_id = a.bill_id
+      AND d.due_date = (SELECT business_date - INTERVAL '91 days' FROM calendar)
+)</pre></div>
+<p>取日期的查询只查一张表的一列。请确保源库和目标库每次取日期最多返回一行。日历表按法人保存时，可在日期查询里用 WHERE 限定法人。EXPLAIN 通过后，实际取到多行仍会报错。</p>
+</details>
 <details><summary>如何把多笔调整合并到账户余额？</summary>
 <p>先按账号汇总调整明细，再与账户表关联。余额为 100 元，有两笔调整分别为 5 元和 3 元时，只返回一条 108 元的记录。没有调整时，COALESCE 把空值按 0 计算，余额仍为 100 元。</p>
 <div class="condition-box"><div class="condition-label">按账号汇总，再计算比对金额</div><pre>SELECT a.id, a.amount + COALESCE(g.delta, 0) AS amount
@@ -164,7 +180,7 @@ GROUP BY account_id</pre></div>
 <p>点击“校验并解析结果字段”后，account_id 和 period 一起匹配联合主键。改成 AS last_period 就会缺少 period。系统按最终列名匹配，忽略大小写，普通索引和 GROUP BY 字段本身都不能替代完整键。</p>
 <p>保存前请确认两侧键值稳定、唯一且非空。例如同一账户在源库的最大期次是 2，目标库是 3，两行的键就不同，无法配对核对金额。</p>
 </details>
-<details><summary>SQL 写法的简要边界</summary><p>基础表名不带 schema。外层 WHERE 支持单层 EXISTS / NOT EXISTS，内层使用 SELECT 1 或 SELECT *。外层 LIMIT 支持 1–10,000,000 的整数，建议使用稳定的 ORDER BY。OFFSET / FETCH、LIMIT ALL 和内层 LIMIT 暂不支持。</p></details>
+<details><summary>SQL 写法的简要边界</summary><p>基础表名不带 schema。外层 WHERE 支持多个并列的 EXISTS / NOT EXISTS，内层使用 SELECT 1 或 SELECT *，可在 WHERE 中比较单值日期。外层 LIMIT 支持 1–10,000,000 的整数，建议使用稳定的 ORDER BY。OFFSET / FETCH、LIMIT ALL 和内层 LIMIT 暂不支持。</p></details>
 <aside class="speaker"><b>本页讲解</b>“这次只核对在账账户，就把条件写到WHERE。LIMIT是参与范围，样本是保留多少差异明细。解析完确认完整键，再看保存方式：增加场景选新增，修改原规则选覆盖，最后看页脚标识再保存。”</aside></section>
 <section class="chapter" id="edit" data-title="编辑已有配置">
 <div class="section-head"><span class="section-number">04</span><div><p class="eyebrow">入口三 · 对应行操作列 编辑按钮</p><h2>修改已有配置：找到那一行，再点编辑</h2><p class="lead">列表里直接点击“编辑”按钮。先核对配置名称和固定标识，再修改这份配置。</p></div></div>
@@ -301,8 +317,8 @@ var features=[
  [
   "SQL",
   "EXISTS / NOT EXISTS",
-  "在外层 WHERE 用单层存在性条件过滤。",
-  "内层 SELECT 1 或 SELECT * 可以关联多张基础表，仅用于筛选外层记录。"
+  "外层 WHERE 可并列多个 EXISTS 或 NOT EXISTS。",
+  "内层可以关联多张基础表，也能在 WHERE 中用单表单列查询取日期。每次取值最多返回一行。"
  ],
  [
   "SQL",

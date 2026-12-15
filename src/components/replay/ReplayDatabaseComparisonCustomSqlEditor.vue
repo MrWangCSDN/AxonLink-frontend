@@ -15,11 +15,11 @@
           <p class="help">两侧 SQL 必须归属同一张主表，全部结果列名要一一对应且类型兼容，列顺序可不同。普通字段可用 AS 对齐，例如 old_amt AS balance 和 new_amt AS balance。</p>
         </template>
         <p class="help">外层 FROM 的第一张表决定登记表、领域和报表归属。JOIN 和 EXISTS 可筛选记录，分组汇总列可与主表字段共同计算。所有 SQL 都须通过 BASE 母库的 EXPLAIN 校验。</p>
-        <details class="help"><summary>关联查询、子查询和行数范围</summary>
+        <details class="help"><summary>结果比对键、关联查询和行数范围</summary>
+          <p>按最终结果列名匹配主表的完整主键或唯一索引，忽略大小写。普通索引不支持。例如主键是 <code>(account_id, period)</code>，返回 <code>account_id, MAX(period) AS period</code> 可覆盖整组，改成 <code>AS last_period</code> 就会缺少 <code>period</code>。BD 归一化后的组合键 JSON 最长为 1000 个字符。</p>
           <p>表名不带 schema，涉及的基础表都须在同一 BASE schema 可见。外层 WHERE 支持用 AND、OR、NOT 组合单层 EXISTS / NOT EXISTS。内层可用 SELECT 1 或 SELECT * 关联多张表，筛选符合条件的外层记录。</p>
           <p>汇总明细时，在 LEFT JOIN 或 INNER JOIN 右侧的单表子查询中先按关联键 GROUP BY，给 SUM、COUNT、AVG、MIN 或 MAX 设置别名，再用 ON 关联。外层示例为 <code>a.amount + COALESCE(g.delta, 0) AS amount</code>。不能直接输出关联表字段或单独的汇总列。</p>
           <p>计算列需设置唯一英文别名。限制行数时，在外层使用 LIMIT（1–10000000 的整数），建议配合稳定的 ORDER BY。当前不支持 OFFSET / FETCH、IN 子查询、以子查询作为外层首表、WITH、UNION，以及投影、HAVING、ORDER BY 中的子查询。</p>
-          <p>结果比对键必须直接返回完整主键或唯一索引并保留原名。例如 a AS a1 只能作普通字段，b AS a 也不能代替主键 a。BD 归一化后的组合键 JSON 最长为 1000 个字符。</p>
         </details>
         <section v-if="hasPendingLegacyLimit" class="legacy-range" data-testid="legacy-sql-limit" role="status">
           <p>历史范围尚未带入：按已保存结果键排序后 LIMIT {{ pendingLegacyLimit }}。请先校验 SQL，再选择如何处理历史范围。</p>
@@ -58,8 +58,8 @@
               <option v-for="option in keyOptions" :key="option.indexName" :value="option.indexName">{{ option.indexType === 'PRIMARY_KEY' ? '主键' : '唯一索引' }} · {{ option.indexName }}（{{ option.columnNames.join(', ') }}）</option>
             </select>
           </label>
-          <p class="help">业务键必须保留原名。只有一组完整键时自动勾选，有多组时请选择一组，整组键列都会参与比对。</p>
-          <p class="help">同一键值可能因一对多关联返回多行。逐笔比对时，请从有明细键的表开始写 FROM。只需按关联记录筛选时可使用 EXISTS。</p>
+          <p class="help">按最终结果列名（含 AS 别名）匹配完整主键或唯一索引。只有一组时自动勾选，多组时请选择一组。</p>
+          <p class="help">使用计算列或一对多关联时，请确认键值在两侧稳定、唯一且非空。逐笔比对请将明细表放在 FROM 首位，只需筛选可用 EXISTS。</p>
           <div class="columns-scroll"><table>
             <thead><tr><th>参与比对</th><th>结果字段</th><th>类型</th><th>结果比对键</th></tr></thead>
             <tbody><tr v-for="column in analysis.resultColumns" :key="column.columnName">
@@ -72,7 +72,7 @@
           <h4>输出顺序</h4>
           <ol class="output-order"><li v-for="(name, index) in selectedNames" :key="name"><span>{{ name }} <b v-if="keyNames.includes(name)">结果比对键</b></span><button type="button" :data-testid="`sql-move-up-${name}`" :aria-label="`上移 ${name}`" :disabled="saving || preparingDraft || index === 0" @click="moveField(index, -1)">↑</button><button type="button" :aria-label="`下移 ${name}`" :disabled="saving || preparingDraft || index === selectedNames.length - 1" @click="moveField(index, 1)">↓</button></li></ol>
         </section>
-        <p v-else class="help">请校验并解析当前 SQL，以获取来源表最新主键和唯一索引。结果字段需覆盖至少一个完整索引。</p>
+        <p v-else class="help">点击“校验并解析结果字段”，按最终结果列名（含 AS 别名）匹配主表完整主键或唯一索引。普通索引不支持。</p>
         <div class="limits">
           <label>样本数<select :value="visibleSampleLimitMode" data-testid="custom-sql-sample-mode" :disabled="saving || !canConfigurePartitions" @change="sampleLimitMode = $event.target.value"><option value="LIMITED">指定数量</option><option value="ALL">全量</option></select></label>
           <label v-show="visibleSampleLimitMode === 'LIMITED'">指定样本数<input :value="visibleSampleLimit" type="number" min="0" max="10000" step="1" data-testid="custom-sql-sample" :disabled="visibleSampleLimitMode === 'ALL' || saving || !canConfigurePartitions" @input="sampleLimit = $event.target.value === '' ? '' : $event.target.valueAsNumber" /></label>

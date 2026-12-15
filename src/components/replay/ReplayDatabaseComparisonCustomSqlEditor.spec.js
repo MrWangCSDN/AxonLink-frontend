@@ -69,6 +69,21 @@ describe('custom SQL registration editor', () => {
       fieldNames: ['id', 'account_name'], resultKeyColumns: ['id'] })
   })
 
+  it('submits the full composite key when an aggregate supplies one of its result labels', async () => {
+    const query = 'SELECT account_id, MAX(period) AS period, SUM(amount) AS total FROM bills GROUP BY account_id'
+    analyze.mockResolvedValue({ sql: query, sourceTableName: 'bills',
+      keyOptions: [{ indexType: 'PRIMARY_KEY', indexName: 'bills_pk', columnNames: ['account_id', 'period'] }],
+      resultColumns: ['account_id', 'period', 'total'].map(columnName => ({ columnName, dataType: 'NUMERIC' })) })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(query)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({
+      sql: query, fieldNames: ['account_id', 'period', 'total'], resultKeyColumns: ['account_id', 'period'],
+    })
+  })
+
   it('starts with shared SQL and seeds a separate target once, restoring its draft on subsequent toggles', async () => {
     analyze.mockResolvedValue(dualAnalysis)
     const loadConfigurations = vi.fn().mockResolvedValue([])

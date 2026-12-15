@@ -36,7 +36,7 @@ describe('DatabaseComparisonDemoPage', () => {
     const instructions = guide.querySelector('#custom-sql')?.textContent
     expect(instructions).toContain('同一张主表')
     expect(instructions).toContain('多组时手动选择')
-    expect(instructions).toContain('保留原名')
+    expect(instructions).toContain('MAX(period) AS period')
     expect(instructions).toContain('EXPLAIN')
     expect(instructions).toContain('a.amount + COALESCE(g.delta, 0) AS amount')
     expect(instructions).toContain('GROUP BY d.account_id')

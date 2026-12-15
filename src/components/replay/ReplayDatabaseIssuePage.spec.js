@@ -14,9 +14,8 @@ vi.mock('../../utils/replayReleaseTime.js', async importOriginal => ({
   ...await importOriginal(), readImportBatch: vi.fn().mockResolvedValue(''),
 }))
 const row={id:1,version:0,issueId:'koba_off_sheet_acct-dtl_sn',tableName:'koba_off_sheet_acct',tableComment:'表外账户',domain:'贷款组',owner:'张三(c-zhangs3)',technologyOwnerDisplay:'科技甲(100001)',issueLevel:'字段级',fieldName:'dtl_sn',differenceCount:2,batchNo:'DB20261012-01',issueStatus:'新建',issueType:'',cooperationPersonUsername:'',initialAnalysis:'',finalSolution:'',remark:'',canEdit:true,canReview:false}
-const currentIssueTypes=['迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题']
-const actionableIssueTypes=['迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题']
-const actionableOnlyIssueTypes=['迁移数据问题','联机代码问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题']
+const currentIssueTypes=['迁移数据问题','迁移规则问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题']
+const actionableOnlyIssueTypes=currentIssueTypes.filter(type=>type!=='设计差异问题')
 const latestRegistrationVersion={versionNo:'20261105-100000',generatedName:'张三',generatedAt:'2026-11-05T10:00:00',tableCount:12,fieldCount:345,latest:true}
 const oldRegistrationVersion={versionNo:'20261001-090000',generatedName:'李四',generatedAt:'2026-10-01T09:00:00',tableCount:8,fieldCount:123,latest:false}
 async function selectImportFile(wrapper, batch='DB20261015-01') {
@@ -482,16 +481,16 @@ describe('ReplayDatabaseIssuePage',()=>{
     expect(api.listDatabaseIssues).toHaveBeenLastCalledWith({offset:0,limit:50})
     expect(w.get('[data-testid="header-filter-issueLevel"]').classes()).not.toContain('active');w.unmount()
   })
-  it('filters by the merged design category using the current ten-category server results',async()=>{
-    api.getDatabaseIssueFilterOptions.mockResolvedValue({items:currentIssueTypes.map(value=>({value,count:2})),candidateCount:10,matchedIssueCount:20,truncated:false})
+  it('filters by the merged design category using the current server results',async()=>{
+    api.getDatabaseIssueFilterOptions.mockResolvedValue({items:currentIssueTypes.map(value=>({value,count:2})),candidateCount:currentIssueTypes.length,matchedIssueCount:2*currentIssueTypes.length,truncated:false})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       await w.get('[data-testid="header-filter-issueType"]').trigger('click');await flushPromises()
       const choices=w.findAll('.replay-header-filter-options input')
-      expect(choices).toHaveLength(10)
+      expect(choices).toHaveLength(currentIssueTypes.length)
       const labels=w.get('.replay-header-filter-options').text()
       for(const retired of ['不参与比对','修改比对规则','合理差异','外围问题'])expect(labels).not.toContain(retired)
-      await choices[2].setValue(true)
+      await w.get('.replay-header-filter-options input[value="设计差异问题"]').setValue(true)
       await w.get('[data-testid="apply-header-filter"]').trigger('click');await flushPromises()
       expect(api.listDatabaseIssues).toHaveBeenLastCalledWith({issueTypes:['设计差异问题'],offset:0,limit:50})
     } finally {w.unmount()}
@@ -589,14 +588,14 @@ describe('ReplayDatabaseIssuePage',()=>{
       expect(w.find('[data-testid="edit-modal"]').exists()).toBe(false)
     } finally { w.unmount() }
   })
-  it.each(actionableIssueTypes.flatMap(issueType=>['打开','延后修复','修复待验证'].map(issueStatus=>({issueType,issueStatus}))))('saves catalog type $issueType for manually selected $issueStatus issues',async({issueType,issueStatus})=>{
+  it.each(currentIssueTypes.flatMap(issueType=>['打开','延后修复','修复待验证'].map(issueStatus=>({issueType,issueStatus}))))('saves catalog type $issueType for manually selected $issueStatus issues',async({issueType,issueStatus})=>{
     api.updateDatabaseIssue.mockResolvedValue({...row,issueStatus,issueType,version:1})
     const w=mount(ReplayDatabaseIssuePage);await flushPromises()
     try {
       await w.get('[data-testid="edit-1"]').trigger('click')
       await w.get('[data-testid="edit-status"]').setValue(issueStatus)
       const picker=w.get('[data-testid="edit-type"]')
-      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(['','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题'])
+      expect(picker.findAll('option').map(option=>option.element.value)).toEqual(['',...currentIssueTypes])
       await picker.setValue(issueType)
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
       expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus,issueType}))
@@ -728,7 +727,7 @@ describe('ReplayDatabaseIssuePage',()=>{
       expect(picker.element.value).toBe('设计差异问题')
       expect(picker.findAll('option').map(option=>option.element.value)).toEqual(issueStatus==='无需处理'
         ? ['','设计差异问题']
-        : ['','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题'])
+        : ['',...currentIssueTypes])
       expect(w.find('[data-testid="edit-modal"] [role="alert"]').exists()).toBe(false)
       await w.get('[data-testid="save-edit"]').trigger('click');await flushPromises()
       expect(api.updateDatabaseIssue).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({version:0,issueStatus,issueType:'设计差异问题'}))
@@ -778,7 +777,7 @@ describe('ReplayDatabaseIssuePage',()=>{
       await picker.setValue('设计差异问题')
       await status.setValue('打开')
       expect(picker.element.value).toBe('设计差异问题')
-      expect(picker.findAll('option').map(o=>o.element.value)).toEqual(['','迁移数据问题','联机代码问题','设计差异问题','前序交易问题','基础参数问题','批量执行问题','非核心问题','其他问题','批量代码问题','比对主键问题'])
+      expect(picker.findAll('option').map(o=>o.element.value)).toEqual(['',...currentIssueTypes])
       await picker.setValue(issueType)
       await status.setValue('延后修复')
       expect(picker.element.disabled).toBe(false)
@@ -903,6 +902,33 @@ describe('ReplayDatabaseIssuePage',()=>{
     await w.get('[data-testid="submit-import"]').trigger('click');await flushPromises()
     expect(api.importDatabaseIssues).toHaveBeenCalledWith(file,'DB20261015-02','2026-10-14 11:30:01','',latestRegistrationVersion.versionNo)
     w.unmount()
+  })
+  it('imports revised files with the same name into the original batch and registration version',async()=>{
+    const batch='DB20261012-01'
+    readImportBatch.mockResolvedValue(batch)
+    api.getDatabaseIssueImportContext.mockResolvedValue({batchNo:batch,registrationVersion:oldRegistrationVersion})
+    api.importDatabaseIssues.mockReset().mockResolvedValue({batchNo:batch,createdRows:0,updatedRows:1,autoRepairedRows:0})
+    const w=mount(ReplayDatabaseIssuePage)
+    try {
+      await flushPromises()
+      await w.get('[data-testid="open-import"]').trigger('click')
+      await flushPromises()
+      const input=w.get('[data-testid="import-file"]')
+      const resetSelection=vi.spyOn(input.element,'value','set')
+      const files=[new File(['original'],'核对结果.xlsx'),new File(['revised'],'核对结果.xlsx')]
+      await w.get('[data-testid="import-token"]').setValue('test-import-token')
+      for(const [index,file] of files.entries()){
+        Object.defineProperty(input.element,'files',{value:[file],configurable:true})
+        await input.trigger('change');await flushPromises()
+        expect(resetSelection).toHaveBeenCalledWith('')
+        expect(w.get('[data-testid="import-batch"]').element.value).toBe(batch)
+        expect(w.get('[data-testid="import-registration-version"]').element.value).toBe(oldRegistrationVersion.versionNo)
+        expect(w.text()).toContain(file.name)
+        await w.get('[data-testid="submit-import"]').trigger('click');await flushPromises()
+        expect(api.importDatabaseIssues).toHaveBeenNthCalledWith(index+1,file,batch,'2026-10-11 12:00:00','test-import-token',oldRegistrationVersion.versionNo)
+      }
+      expect(resetSelection).toHaveBeenCalledTimes(2)
+    } finally {w.unmount()}
   })
   it('imports an old report with an explicit batch and displays merge results',async()=>{api.importDatabaseIssues.mockResolvedValue({batchNo:'DB20261012-01',createdRows:3,updatedRows:1,autoRepairedRows:2});const w=mount(ReplayDatabaseIssuePage);await flushPromises();await w.get('[data-testid="open-import"]').trigger('click');const file=new File(['fixture'],'旧报表.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});Object.defineProperty(w.get('[data-testid="import-file"]').element,'files',{value:[file]});await w.get('[data-testid="import-file"]').trigger('change');await flushPromises();await w.get('[data-testid="import-batch"]').setValue('DB20261012-01');await w.get('[data-testid="import-token"]').setValue('test-import-token');expect(w.find('[data-testid="import-mode"]').exists()).toBe(false);await w.get('[data-testid="submit-import"]').trigger('click');await flushPromises();expect(api.importDatabaseIssues).toHaveBeenCalledWith(file,'DB20261012-01','2026-10-11 12:00:00','test-import-token',latestRegistrationVersion.versionNo);expect(w.text()).toContain('新增 3，更新 1，自动修复 2');w.unmount()})
   it('defaults to the latest registration version and submits a selected historical page',async()=>{

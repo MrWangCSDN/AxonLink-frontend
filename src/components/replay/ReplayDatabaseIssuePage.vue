@@ -93,7 +93,7 @@
     <div v-if="importOpen" class="modal-mask" @click.self="closeImport"><section class="dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="database-import-title"><header><div><h3 id="database-import-title">导入数据库问题</h3><p>导入 BD 每日核对结果报表</p></div><button class="icon-button" :disabled="importing" aria-label="关闭导入" @click="closeImport"><X :size="17" /></button></header>
       <p>选择 BD 导出报表，需包含“表明细”和“表字段明细”。问题级别为“表级”或“字段级”；表级使用表英文名作为 issue_id，并展示 528/ccbs 总量及单侧存在数量。</p><p>领域、开发负责人、科技负责人按表英文名关联数据库表人员清单。Excel 中的领域和负责人列可省略。</p><label><span>Excel 文件</span><input type="file" accept=".xlsx,.xls" data-testid="import-file" :disabled="importing" @change="selectFile" /><small v-if="importFile">{{ importFile.name }}</small></label>
       <label><span>导入口令</span><input v-model="importToken" type="password" autocomplete="off" data-testid="import-token" :disabled="importing" placeholder="X-DII-Trigger-Token" /></label>
-      <label>批次号<input v-model="importBatch" placeholder="DB20261012-01" data-testid="import-batch" :disabled="importing" /><small>新报表自动读取批次号；旧报表请补填。填写值须与文件批次一致。</small></label>
+      <label>批次号<input v-model="importBatch" placeholder="DB20261012-01" data-testid="import-batch" :disabled="importing" /><small>新报表自动读取批次号；旧报表请补填。同批次可反复导入，填写值须与文件批次一致。</small></label>
       <label><span>登记历史版本 <span aria-hidden="true">*</span></span>
         <select v-model="importRegistrationVersionNo" data-testid="import-registration-version" :disabled="importing || importVersionsLoading || importContextLoading || !!importBoundVersion">
           <option value="" disabled>请选择登记历史版本</option>
@@ -109,6 +109,7 @@
       <div v-if="importVersionsError" class="message error" role="alert">{{ importVersionsError }} <button type="button" class="button compact" data-testid="import-versions-retry" @click="loadImportVersions(true)">重试读取版本</button></div>
       <div v-if="importContextError" class="message error" role="alert">{{ importContextError }} <button type="button" class="button compact" data-testid="import-context-retry" @click="loadImportContext">重试读取批次关联</button></div>
       <label><span>发版时间 <span aria-hidden="true">*</span></span><input v-model="importReleaseAt" type="datetime-local" step="1" required data-testid="import-release-at" :disabled="importing" @input="importReleaseEdited = true" /><small>{{ importReading ? '正在识别批次日期…' : '默认批次日期前一天中午12:00:00，可手动修改；晚于发版时间保存的修复待验证问题，本次不重新打开。' }}</small></label>
+      <p class="import-note">修改 Excel 后请重新选择文件。同一批次以最新导入的完整 Excel 为准，更新比对数据、新增问题，并沿用已关联的登记版本。一般更新继承问题类型、分析、方案和备注。</p>
       <p class="import-note">无差异问题自动标为已修复；未出现在本次比对范围的表自动标为不参与比对。已修复或不参与比对的问题重新出现差异时标为新建并清空人工处理字段。</p>
       <p v-if="importError" class="message error" role="alert">{{ importError }}</p><p v-if="importResult" class="message success" role="status">{{ importResult.batchNo }}：新增 {{ importResult.createdRows }}，更新 {{ importResult.updatedRows }}，自动修复 {{ importResult.autoRepairedRows }}。</p>
       <footer><button class="button" :disabled="importing" @click="closeImport">关闭</button><button class="button primary" :disabled="!canSubmitImport" data-testid="submit-import" @click="submitImport"><Upload :size="15" />{{ importing ? '导入中…' : '开始导入' }}</button></footer>
@@ -549,7 +550,10 @@ async function loadImportContext(){
 }
 async function selectFile(event){
   const version=++importReadVersion
-  importFile.value=event.target.files?.[0]||null;importResult.value=null;importError.value='';importBatch.value='';importReleaseAt.value='';importReleaseEdited.value=false
+  importFile.value=event.target.files?.[0]||null
+  // Allow the browser to emit change when the revised file has the same path.
+  event.target.value=''
+  importResult.value=null;importError.value='';importBatch.value='';importReleaseAt.value='';importReleaseEdited.value=false
   importReading.value=true
   try{const batch=await readImportBatch(importFile.value,'DB');if(version===importReadVersion&&importOpen.value&&!importBatch.value)importBatch.value=batch}
   finally{if(version===importReadVersion)importReading.value=false}

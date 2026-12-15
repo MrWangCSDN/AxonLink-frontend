@@ -788,6 +788,7 @@
             <span>问题类型 <em class="replay-required-mark">*</em></span>
             <select v-model="editDraft.issueType" data-testid="edit-type" :disabled="issueTypeLocked" :class="{ 'replay-invalid': editError && !editDraft.issueType }">
               <option value="">请选择问题类型</option>
+              <option v-if="editDraft.issueType === retiredIssueType" :value="retiredIssueType" disabled hidden>{{ retiredIssueType }}</option>
               <option v-for="type in editableIssueTypes" :key="type" :value="type">{{ type }}</option>
             </select>
           </label>
@@ -1066,7 +1067,8 @@ const headerFilterDraft = ref([])
 
 const copyableColumnKeys = new Set(['transaction_name', 'field_name', 'issue_description', 'initial_analysis', 'final_solution', 'remark', 'sent_transaction_count', 'serial_no', 'global_serial_no', 'issue_key'])
 const manualStatuses = ['打开', '无需处理', '延后修复', '修复待验证']
-const issueTypes = ['迁移问题', '防腐问题', '代码问题', '新核心下线', '参数问题', '平台问题', '合理差异', '规则性差异问题', '外围问题', '需规问题', '其他问题']
+const retiredIssueType = '新核心下线'
+const issueTypes = ['迁移问题', '防腐问题', '代码问题', retiredIssueType, '参数问题', '平台问题', '合理差异', '规则性差异问题', '外围问题', '需规问题', '其他问题']
 const noActionIssueTypes = ['合理差异', '规则性差异问题', '外围问题']
 const manualDisplayKeys = new Set(['issue_status', 'issue_type', 'cooperation_person_username'])
 const detailDisplayKeys = new Set(['initial_analysis', 'final_solution', 'remark'])
@@ -1355,7 +1357,7 @@ const editDraft = reactive({ issueStatus: '', issueType: '', initialAnalysis: ''
 const editableIssueTypes = computed(() => {
   if (editDraft.issueStatus === '无需处理') return noActionIssueTypes
   if (editDraft.issueStatus === '延后修复') return ['迁移问题']
-  return issueTypes
+  return issueTypes.filter(type => type !== retiredIssueType)
 })
 const issueTypeLocked = computed(() => editDraft.issueStatus === '延后修复')
 function onEditStatusChange() {

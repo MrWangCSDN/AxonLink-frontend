@@ -3480,6 +3480,21 @@ describe('ReplayIssuePage', () => {
     expect(editTypes.slice(-5)).toEqual(['合理差异', '规则性差异问题', '外围问题', '需规问题', '其他问题'])
     expect(editTypes).not.toContain('规则差异问题')
     expect(editTypes).not.toContain('esf问题')
+    expect(editTypes).not.toContain('新核心下线')
+  })
+
+  it('preserves an existing 新核心下线 classification when only the remark changes', async () => {
+    arrangeApi({ items: [{ ...fixtureRow, issue_status: '打开', issue_type: '新核心下线' }] })
+    const wrapper = mount(ReplayIssuePage)
+    await flushPromises()
+    await wrapper.get('[data-testid="edit-1"]').trigger('click')
+    const type = wrapper.get('[data-testid="edit-type"]')
+    expect(type.element.value).toBe('新核心下线')
+    expect(type.findAll('option:not(:disabled)').map(option => option.element.value)).not.toContain('新核心下线')
+    await wrapper.get('[data-testid="edit-remark"]').setValue('更新备注')
+    await wrapper.get('[data-testid="save-edit"]').trigger('click')
+    await flushPromises()
+    expect(updateReplayIssue).toHaveBeenCalledWith(1, expect.objectContaining({ issueType: '新核心下线', remark: '更新备注' }))
   })
 
   it('does not offer open when editing a reopened issue', async () => {

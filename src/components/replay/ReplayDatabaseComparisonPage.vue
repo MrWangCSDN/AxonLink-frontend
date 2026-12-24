@@ -208,21 +208,53 @@
     <div v-if="backfillOpen" class="page-dialog-backdrop">
       <section class="page-dialog initial-import-dialog" role="dialog" aria-modal="true" aria-labelledby="bd-backfill-title">
         <header><h3 id="bd-backfill-title">bd工程脚本回补</h3><button type="button" aria-label="关闭回补窗口" :disabled="backfilling" @click="backfillOpen = false">×</button></header>
-        <div class="initial-import-body">
-          <label>BD 核对工作台导出的 TSS 配置脚本
-            <input type="file" accept=".sql" data-testid="bd-backfill-file" :disabled="backfilling" @change="selectBackfillFile" />
+        <div class="initial-import-body backfill-body">
+          <label v-show="!backfillResult">BD 核对工作台导出的 TSS 配置脚本
+            <input ref="backfillFileInput" type="file" accept=".sql" data-testid="bd-backfill-file" :disabled="backfilling" @change="selectBackfillFile" />
           </label>
-          <p v-if="!backfillResult">按来源表和表内下标匹配已有登记，仅更新有差异的配置。</p>
+          <p v-if="!backfillResult">按来源表和表内下标匹配已有登记。逐条保存有差异的配置，单条失败后继续回补其他配置。</p>
           <p v-if="backfillError" role="alert" class="initial-import-message is-error">{{ backfillError }}</p>
           <template v-if="backfillResult">
-            <p role="status">已更新 {{ backfillResult.updated }} 项，相同 {{ backfillResult.unchanged }} 项，跳过 {{ backfillResult.skipped }} 项。</p>
-            <ul v-if="backfillResult.skipped" class="backfill-skipped">
-              <li v-for="item in backfillResult.items.filter(i => i.status === 'SKIPPED')" :key="JSON.stringify([item.sourceTableName, item.comparisonCode])">{{ item.sourceTableName }} / {{ item.comparisonCode }} — {{ item.message }}</li>
-            </ul>
+            <div class="backfill-summary">
+              <span>{{ backfillFile.name }}</span>
+              <p role="status">已更新 {{ backfillResult.updated }} 项，相同 {{ backfillResult.unchanged }} 项，跳过 {{ backfillResult.skipped }} 项，<strong :class="{ 'has-failures': backfillFailures.length }">失败 {{ backfillResult.failed ?? backfillFailures.length }} 项</strong>。</p>
+            </div>
+            <template v-if="backfillFailures.length">
+              <div class="backfill-errors">
+                <div class="initial-import-errors-header">
+                  <strong>错误清单（{{ backfillFailures.length }}）</strong>
+                  <button type="button" data-testid="export-bd-backfill-errors" :disabled="backfillExporting" @click="exportBackfillErrors">
+                    {{ backfillExporting ? '导出中…' : '下载错误清单（Excel）' }}
+                  </button>
+                </div>
+                <div class="backfill-error-table">
+                  <table aria-label="回补失败明细">
+                    <colgroup><col style="width: 84px"><col style="width: 21%"><col style="width: 22%"><col></colgroup>
+                    <thead><tr><th>脚本行号</th><th>来源表</th><th>配置标识</th><th>失败原因</th></tr></thead>
+                    <tbody>
+                      <tr v-for="item in backfillFailures" :key="item.lineNumber" data-testid="bd-backfill-error-row">
+                        <td>{{ item.lineNumber ?? '—' }}</td><td>{{ item.sourceTableName || '—' }}</td>
+                        <td>{{ item.comparisonCode || '—' }}</td><td>{{ item.message }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <p class="backfill-hint">修正失败项后可重新上传整份脚本。已回补且内容相同的配置不会重复更新。</p>
+            </template>
+            <details v-if="backfillSkipped.length" class="backfill-skipped" :open="!backfillFailures.length">
+              <summary>跳过明细（{{ backfillSkipped.length }}）</summary>
+              <ul>
+                <li v-for="(item, index) in backfillSkipped" :key="item.lineNumber ?? index">
+                  <span v-if="item.lineNumber">第 {{ item.lineNumber }} 行 · </span>{{ item.sourceTableName }} / {{ item.comparisonCode }} — {{ item.message }}
+                </li>
+              </ul>
+            </details>
           </template>
         </div>
         <footer><button type="button" :disabled="backfilling" @click="backfillOpen = false">关闭</button>
-          <button type="button" class="primary" data-testid="submit-bd-backfill" :disabled="!backfillFile || backfilling || !!backfillResult" @click="submitBackfill">{{ backfilling ? '回补中…' : '执行回补' }}</button>
+          <button v-if="backfillResult" type="button" class="primary" :disabled="backfilling || backfillExporting" @click="backfillFileInput.click()">重新选择脚本</button>
+          <button v-show="!backfillResult" type="button" class="primary" data-testid="submit-bd-backfill" :disabled="!backfillFile || backfilling || !!backfillResult" @click="submitBackfill">{{ backfilling ? '回补中…' : '执行回补' }}</button>
         </footer>
       </section>
     </div>
@@ -394,7 +426,7 @@ import { customSqlSides, customSqlText } from './versionSnapshotFormatters.js'
 import DiiSqlPre from '../daoindex/widgets/DiiSqlPre.vue'
 import ReplayDatabaseComparisonAuditDialog from './ReplayDatabaseComparisonAuditDialog.vue'
 import ReplayDatabaseComparisonVersionHistory from './ReplayDatabaseComparisonVersionHistory.vue'
-import { exportInitialImportErrors } from './initialImportErrorWorkbook.js'
+import { exportBdBackfillErrors, exportInitialImportErrors } from './initialImportErrorWorkbook.js'
 import { buildScopePreview } from './replayDatabaseComparisonScope.js'
 import { formatSampleLimit } from './replayDatabaseComparisonSampleLimit.js'
 import { createCustomSqlDraft, hasLegacyCompareLimit, hasLegacyWhere } from './replayDatabaseComparisonSqlDraft.js'
@@ -489,9 +521,13 @@ const deleteTarget = ref(null)
 const copiedCellKey = ref('')
 const backfillOpen = ref(false)
 const backfilling = ref(false)
+const backfillFileInput = ref(null)
 const backfillFile = ref(null)
 const backfillError = ref('')
 const backfillResult = ref(null)
+const backfillExporting = ref(false)
+const backfillFailures = computed(() => backfillResult.value?.items?.filter(item => item.status === 'FAILED') || [])
+const backfillSkipped = computed(() => backfillResult.value?.items?.filter(item => item.status === 'SKIPPED') || [])
 const initialImportOpen = ref(false)
 const initialImportFileInput = ref(null)
 const initialImportFile = ref(null)
@@ -1203,7 +1239,9 @@ const openBdBackfill = () => {
   backfillOpen.value = true
 }
 const selectBackfillFile = event => {
-  backfillFile.value = event.target.files?.[0] || null
+  const file = event.target.files?.[0]
+  if (!file && backfillResult.value) return
+  backfillFile.value = file || null
   backfillError.value = ''
   backfillResult.value = null
 }
@@ -1213,11 +1251,25 @@ const submitBackfill = async () => {
   backfillError.value = ''
   try {
     backfillResult.value = await backfillBdConfigurations(backfillFile.value)
+    if (backfillFileInput.value) backfillFileInput.value.value = ''
     if (backfillResult.value.updated) await loadPage()
   } catch (error) {
     backfillError.value = error.message || '回补失败'
   } finally {
     backfilling.value = false
+  }
+}
+
+const exportBackfillErrors = async () => {
+  if (!backfillFailures.value.length || backfillExporting.value) return
+  backfillExporting.value = true
+  backfillError.value = ''
+  try {
+    await exportBdBackfillErrors(backfillFailures.value)
+  } catch (error) {
+    backfillError.value = error.message || '回补错误清单导出失败'
+  } finally {
+    backfillExporting.value = false
   }
 }
 
@@ -1385,7 +1437,18 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.backfill-skipped { max-height: 35vh; overflow: auto; overflow-wrap: anywhere; }
+.backfill-body { grid-template-columns: minmax(0, 1fr); }
+.backfill-summary { display: grid; gap: 4px; }
+.backfill-summary > span, .backfill-body .backfill-hint { color: #576b78; font-size: 13px; overflow-wrap: anywhere; }
+.backfill-summary .has-failures { color: #a92f2b; }
+.backfill-errors { overflow: hidden; border: 1px solid #e1cdcc; border-radius: 4px; }
+.backfill-error-table { max-height: min(320px, 36vh); overflow: auto; }
+.backfill-error-table table { min-width: 600px; table-layout: fixed; }
+.backfill-error-table th { position: sticky; top: 0; color: #fff; background: #176f74; }
+.backfill-error-table th, .backfill-error-table td { padding: 9px 10px; vertical-align: top; line-height: 1.55; overflow-wrap: anywhere; }
+.backfill-skipped { max-height: 24vh; overflow: auto; font-size: 13px; overflow-wrap: anywhere; }
+.backfill-skipped summary { padding: 4px 0; color: #495e6a; cursor: pointer; }
+.backfill-skipped ul { padding-left: 22px; }
 .table-name-content .configuration-identity { display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
 .configuration-identity code { color: var(--text-muted); font-size: 11px; }
 .sql-badge { display: inline-block; padding: 1px 5px; border-radius: 3px; background: var(--bg-domain-active); color: var(--text-active); font-size: 11px; }

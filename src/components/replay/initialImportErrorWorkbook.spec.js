@@ -16,7 +16,22 @@ vi.mock('xlsx', () => ({
   writeFile: xlsx.writeFile,
 }))
 
-import { exportInitialImportErrors } from './initialImportErrorWorkbook.js'
+import { exportBdBackfillErrors, exportInitialImportErrors } from './initialImportErrorWorkbook.js'
+
+describe('BD backfill error workbook', () => {
+  it('keeps the physical line, identity and cause, even for undecodable rows', async () => {
+    await exportBdBackfillErrors([
+      { lineNumber: 3, sourceTableName: 'klnb_extd', comparisonCode: 'klnb_extd_1', message: '源库 SQL：缺少字段' },
+      { lineNumber: 7, message: '配置行格式无效' },
+    ], new Date(2026, 11, 24, 10, 20, 30))
+    expect(xlsx.aoaToSheet).toHaveBeenCalledWith([
+      ['脚本行号', '来源表', '配置标识', '失败原因'],
+      [3, 'klnb_extd', 'klnb_extd_1', '源库 SQL：缺少字段'],
+      [7, '', '', '配置行格式无效'],
+    ])
+    expect(xlsx.writeFile).toHaveBeenCalledWith({ sheets: [] }, 'BD回补错误清单-20261224-102030.xlsx')
+  })
+})
 
 describe('initial import error workbook', () => {
   it('exports every error with six columns and a timestamped xlsx filename', async () => {

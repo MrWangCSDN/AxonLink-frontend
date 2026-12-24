@@ -69,6 +69,23 @@ describe('custom SQL registration editor', () => {
       fieldNames: ['id', 'account_name'], resultKeyColumns: ['id'] })
   })
 
+  it('explains and preserves the numbered subquery and its first-row filter when editing', async () => {
+    const query = 'SELECT tmp.id, tmp.seq FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY id ORDER BY seq DESC) AS seq FROM loans) tmp WHERE seq = 1'
+    analyze.mockResolvedValue({ sql: query, sourceTableName: 'loans',
+      keyOptions: [{ indexType: 'PRIMARY_KEY', indexName: 'loans_pk', columnNames: ['id', 'seq'] }],
+      resultColumns: ['id', 'seq'].map(columnName => ({ columnName, dataType: 'BIGINT' })) })
+    const wrapper = mount(CustomSqlEditor, { props: { analyzeSql: analyze } })
+    const help = wrapper.get('details.help').text()
+    expect(help).toContain('ROW_NUMBER() OVER')
+    expect(help).toContain('WHERE rn = 1')
+    expect(help).not.toContain('以子查询作为外层首表')
+    await wrapper.get('[data-testid="custom-sql-text"]').setValue(query)
+    await analyzeButton(wrapper).trigger('click')
+    await flushPromises()
+    await saveButton(wrapper).trigger('click')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ sql: query, sourceTableName: 'loans', resultKeyColumns: ['id', 'seq'] })
+  })
+
   it('explains and submits parallel NOT EXISTS predicates with date lookups', async () => {
     const excluded = days => "NOT EXISTS (SELECT 1 FROM loans d WHERE d.id=a.id"
       + ` AND d.due_date=(SELECT business_date - INTERVAL '${days} days' FROM calendar))`

@@ -37,11 +37,12 @@ vi.mock('../../api/replayDatabaseComparison.js', () => ({
 }))
 
 vi.mock('./initialImportErrorWorkbook.js', () => ({
+  exportBdBackfillErrors: vi.fn(),
   exportInitialImportErrors: vi.fn(),
 }))
 
 import * as comparisonApi from '../../api/replayDatabaseComparison.js'
-import { exportInitialImportErrors } from './initialImportErrorWorkbook.js'
+import { exportBdBackfillErrors, exportInitialImportErrors } from './initialImportErrorWorkbook.js'
 import ReplayDatabaseComparisonPage from './ReplayDatabaseComparisonPage.vue'
 import ReplayDatabaseComparisonEditor from './ReplayDatabaseComparisonEditor.vue'
 import CustomSqlEditor from './ReplayDatabaseComparisonCustomSqlEditor.vue'
@@ -82,8 +83,103 @@ describe('ReplayDatabaseComparisonPage', () => {
     expect(comparisonApi.backfillBdConfigurations).toHaveBeenCalledWith(file)
     expect(wrapper.get('[role="status"]').text()).toContain('已更新 1 项，相同 2 项，跳过 1 项')
     expect(wrapper.get('.backfill-skipped').text()).toContain('acct_3')
+    expect(wrapper.get('[role="status"]').text()).not.toContain('undefined')
+    expect(wrapper.find('[data-testid="export-bd-backfill-errors"]').exists()).toBe(false)
     expect(submit.element.disabled).toBe(true)
     expect(comparisonApi.searchRegistrations.mock.calls.length).toBe(searchCalls + 1)
+  })
+
+  it('shows line-specific failures separately, downloads only failures and clears results on the next selection', async () => {
+    useRealMode()
+    const bad = { lineNumber: 5, sourceTableName: 'klnb_extd', comparisonCode: 'klnb_extd_2', status: 'FAILED', message: '目标库 SQL：缺少完整键' }
+    const malformed = { lineNumber: 8, status: 'FAILED', message: '配置行格式无效' }
+    comparisonApi.backfillBdConfigurations.mockResolvedValueOnce({
+      updated: 1, unchanged: 0, skipped: 1, failed: 2,
+      items: [
+        { lineNumber: 2, sourceTableName: 'acct', comparisonCode: 'acct', status: 'UPDATED' },
+        bad,
+        { lineNumber: 6, sourceTableName: 'deleted', comparisonCode: 'deleted_1', status: 'SKIPPED', message: '未匹配' },
+        malformed,
+      ],
+    }).mockResolvedValueOnce({ updated: 0, unchanged: 1, skipped: 0, failed: 0, items: [] })
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    const searches = comparisonApi.searchRegistrations.mock.calls.length
+    await wrapper.get('[data-testid="open-bd-backfill"]').trigger('click')
+    const select = async name => {
+      const input = wrapper.get('[data-testid="bd-backfill-file"]')
+      Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['test'], name)] })
+      await input.trigger('change')
+    }
+    await select('bd.sql')
+    await wrapper.get('[data-testid="submit-bd-backfill"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('已更新 1 项，相同 0 项，跳过 1 项，失败 2 项')
+    const rows = wrapper.findAll('[data-testid="bd-backfill-error-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].findAll('td').map(td => td.text())).toEqual(['5', 'klnb_extd', 'klnb_extd_2', bad.message])
+    expect(rows[1].findAll('td').map(td => td.text())).toEqual(['8', '—', '—', malformed.message])
+    expect(wrapper.get('.backfill-skipped').text()).toContain('deleted_1')
+    expect(wrapper.get('.backfill-skipped').text()).not.toContain('klnb_extd')
+    const download = wrapper.get('[data-testid="export-bd-backfill-errors"]')
+    exportBdBackfillErrors.mockRejectedValueOnce(new Error('导出失败'))
+    await download.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('导出失败')
+    await download.trigger('click')
+    await flushPromises()
+    expect(exportBdBackfillErrors).toHaveBeenLastCalledWith([bad, malformed])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(comparisonApi.searchRegistrations.mock.calls.length).toBe(searches + 1)
+    await select('bd.sql')
+    expect(wrapper.find('[data-testid="bd-backfill-error-row"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="submit-bd-backfill"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('相同 1 项')
+    expect(comparisonApi.searchRegistrations.mock.calls.length).toBe(searches + 1)
+    expect(wrapper.find('[data-testid="export-bd-backfill-errors"]').exists()).toBe(false)
+  })
+
+  it('keeps the error list visible when every row fails and does not reload unchanged data', async () => {
+    useRealMode()
+    comparisonApi.backfillBdConfigurations.mockResolvedValue({
+      updated: 0, unchanged: 0, skipped: 0, failed: 1,
+      items: [{ lineNumber: 3, status: 'FAILED', message: '无权配置分区数或样本数' }],
+    })
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    const searches = comparisonApi.searchRegistrations.mock.calls.length
+    await wrapper.get('[data-testid="open-bd-backfill"]').trigger('click')
+    const input = wrapper.get('[data-testid="bd-backfill-file"]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['test'], 'bd.sql')] })
+    await input.trigger('change')
+    await wrapper.get('[data-testid="submit-bd-backfill"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="bd-backfill-error-row"]').text()).toContain('无权配置')
+    expect(wrapper.find('.backfill-skipped').exists()).toBe(false)
+    expect(comparisonApi.searchRegistrations.mock.calls.length).toBe(searches)
+    await wrapper.get('[aria-label="关闭回补窗口"]').trigger('click')
+    await wrapper.get('[data-testid="open-bd-backfill"]').trigger('click')
+    expect(wrapper.find('[data-testid="bd-backfill-error-row"]').exists()).toBe(false)
+  })
+
+  it('keeps file-level errors separate and lets the user select a corrected script', async () => {
+    useRealMode()
+    comparisonApi.backfillBdConfigurations.mockRejectedValueOnce(new Error('文件头无效'))
+    const wrapper = mount(ReplayDatabaseComparisonPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="open-bd-backfill"]').trigger('click')
+    const input = wrapper.get('[data-testid="bd-backfill-file"]')
+    Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['test'], 'bd.sql')] })
+    await input.trigger('change')
+    await wrapper.get('[data-testid="submit-bd-backfill"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('文件头无效')
+    expect(wrapper.find('[data-testid="export-bd-backfill-errors"]').exists()).toBe(false)
+    Object.defineProperty(input.element, 'files', { configurable: true, value: [] })
+    await input.trigger('change')
+    expect(wrapper.get('[data-testid="submit-bd-backfill"]').element.disabled).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('shows all technology owners from the personnel list without appending employee numbers',async()=>{
@@ -96,6 +192,7 @@ describe('ReplayDatabaseComparisonPage', () => {
   beforeEach(() => {
     Object.values(comparisonApi).forEach(value => value?.mockReset?.())
     exportInitialImportErrors.mockReset()
+    exportBdBackfillErrors.mockReset()
     exportInitialImportErrors.mockResolvedValue(undefined)
     comparisonApi.loadCustomSqlConfigurations.mockImplementation(async () => {
       const detail = await comparisonApi.loadRegistration.mock.results.at(-1)?.value

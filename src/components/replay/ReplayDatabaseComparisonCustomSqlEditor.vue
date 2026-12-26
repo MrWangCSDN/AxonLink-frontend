@@ -85,7 +85,7 @@
         <p v-if="validationMessage" class="validation-message" role="status">{{ validationMessage }}</p>
         <div v-if="errorMessage" class="sql-error" data-testid="custom-sql-error" role="alert"><p>{{ errorMessage }}</p><ul v-if="saveError?.data?.errors?.length"><li v-for="(item, index) in saveError.data.errors" :key="index">{{ item.fieldName || item.path || '' }} {{ item.reason }}</li></ul></div>
       </div>
-      <footer><button type="button" :disabled="saving" @click="close">取消</button><button type="button" class="primary" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? `重新登记 ${targetCode}` : selectedTarget ? `覆盖 ${targetCode}` : '新增配置' }}</button></footer>
+      <footer><button type="button" :disabled="saving" @click="close">取消</button><button type="button" class="primary" ref="saveButton" data-testid="save-custom-sql" :disabled="!canSave" @click="save">{{ saving ? '保存中…' : isReregistering ? `重新登记 ${targetCode}` : selectedTarget ? `覆盖 ${targetCode}` : '新增配置' }}</button></footer>
     </section>
   </div>
 </template>
@@ -111,6 +111,8 @@ const props = defineProps({
   createAdditionalConfiguration: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close', 'save', 'clear-error'])
+const saveButton = ref(null)
+defineExpose({ focusSave: () => saveButton.value?.focus({ preventScroll: true }) })
 const initial = props.initialRegistration
 const hasSavedRegistration = initial?.id != null
 const saveTargetId = ref(hasSavedRegistration && !props.createAdditionalConfiguration ? String(initial.id) : 'new')
@@ -457,7 +459,7 @@ const save = () => {
     compareLimit: null,
     maxPartitionNum: maxPartitionNum.value,
     ...(props.canConfigurePartitions ? { sampleLimit: sampleLimitMode.value === 'ALL' ? -1 : sampleLimit.value, partitionNum: partitionNum.value } : {}),
-  })
+  }, { targetCode: targetCode.value, isReregistering: isReregistering.value })
 }
 onBeforeUnmount(() => { prepareSequence++; analysisSequence++; configurationsSequence++ })
 </script>

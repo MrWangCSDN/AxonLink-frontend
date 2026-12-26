@@ -209,7 +209,7 @@
         </div>
         <div class="editor-footer-actions">
           <button type="button" :disabled="saving" @click="emit('close')">取消</button>
-          <button type="button" data-testid="submit-registration" :class="isDeleteAction ? 'danger' : 'primary'" :disabled="!canSubmit" :title="hasMissingSelectedColumns && !isTableMissingCleanup ? '请先移除母库已删除字段' : ''" @click="submitRegistration">{{ saving ? '保存中…' : isTableMissingCleanup ? '删除当前配置' : isDeleteMode ? '删除登记' : '保存' }}</button>
+          <button type="button" ref="saveButton" data-testid="submit-registration" :class="isDeleteAction ? 'danger' : 'primary'" :disabled="!canSubmit" :title="hasMissingSelectedColumns && !isTableMissingCleanup ? '请先移除母库已删除字段' : ''" @click="submitRegistration">{{ saving ? '保存中…' : isTableMissingCleanup ? '删除当前配置' : isDeleteMode ? '删除登记' : '保存' }}</button>
         </div>
       </footer>
     </section>
@@ -243,6 +243,8 @@ const props = defineProps({
   createAdditionalConfiguration: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close', 'save', 'delete', 'edit-custom-sql', 'change-table'])
+const saveButton = ref(null)
+defineExpose({ focusSave: () => saveButton.value?.focus({ preventScroll: true }) })
 
 const DEFAULT_SAMPLE_LIMIT = 100
 const DEFAULT_PARTITION_NUM = 1

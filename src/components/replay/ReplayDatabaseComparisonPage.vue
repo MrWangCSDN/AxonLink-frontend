@@ -315,7 +315,9 @@
     </div>
     <ReplayDatabaseComparisonEditor
       v-if="editorOpen"
+      ref="activeEditor"
       :key="editingRegistration?.id || 'new-table'"
+      :inert="pendingEdit ? true : undefined"
       :registrations="rows"
       :initial-registration="editingRegistration"
       :create-additional-configuration="editorCreatesAdditional"
@@ -327,14 +329,16 @@
       :saving="editorSaving"
       :can-configure-sample-limit="canConfigureSampleLimit"
       @close="closeEditor"
-      @save="saveRegistration"
+      @save="requestRegistrationSave"
       @delete="deleteRegistration"
       @change-table="invalidateEditorLoad"
       @edit-custom-sql="openLoadedCustomSqlRegistration"
     />
     <ReplayDatabaseComparisonCustomSqlEditor
       v-if="customSqlEditorOpen"
+      ref="activeEditor"
       :key="customSqlEditingRegistration?.id || 'new-sql'"
+      :inert="pendingEdit ? true : undefined"
       :initial-registration="customSqlEditingRegistration"
       :create-additional-configuration="customSqlCreatesAdditional"
       :can-configure-partitions="canConfigureSampleLimit"
@@ -342,7 +346,13 @@
       :save-error="customSqlSaveError"
       @clear-error="customSqlSaveError = null"
       @close="closeCustomSqlEditor"
-      @save="saveCustomSqlRegistration"
+      @save="requestCustomSqlSave"
+    />
+    <ReplayDatabaseComparisonEditConfirmDialog
+      v-if="pendingEdit"
+      :code="pendingEdit.code"
+      @cancel="cancelEdit"
+      @confirm="confirmEdit"
     />
     <div v-if="detailRegistration" class="page-dialog-backdrop">
       <section class="page-dialog" data-testid="registration-detail-dialog">
@@ -418,10 +428,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import { Search } from 'lucide-vue-next'
 import ReplayDatabaseComparisonEditor from './ReplayDatabaseComparisonEditor.vue'
 import ReplayDatabaseComparisonCustomSqlEditor from './ReplayDatabaseComparisonCustomSqlEditor.vue'
+import ReplayDatabaseComparisonEditConfirmDialog from './ReplayDatabaseComparisonEditConfirmDialog.vue'
 import { customSqlSides, customSqlText } from './versionSnapshotFormatters.js'
 import DiiSqlPre from '../daoindex/widgets/DiiSqlPre.vue'
 import ReplayDatabaseComparisonAuditDialog from './ReplayDatabaseComparisonAuditDialog.vue'
@@ -503,6 +514,8 @@ const customSqlCreatesAdditional = ref(false)
 const customSqlEditingRegistration = ref(null)
 const customSqlSaveError = ref(null)
 const customSqlSaving = ref(false)
+const activeEditor = ref(null)
+const pendingEdit = shallowRef(null)
 let editorLoadSequence = 0
 const canConfigureSampleLimit = ref(false)
 const detailRegistration = ref(null)
@@ -861,6 +874,7 @@ const confirmListDelete = async () => {
 }
 
 const invalidateEditorLoad = () => {
+  pendingEdit.value = null
   copyingConfigurationCode.value = ''
   return ++editorLoadSequence
 }
@@ -994,6 +1008,28 @@ const closeCustomSqlEditor = () => {
   customSqlEditingRegistration.value = null
   customSqlSaveError.value = null
 }
+const requestRegistrationSave = payload => {
+  if (pendingEdit.value || editorSaving.value) return
+  if (payload.mode !== 'edit') return saveRegistration(payload)
+  pendingEdit.value = { code: payload.tableName, submit: () => saveRegistration(payload) }
+}
+const requestCustomSqlSave = (payload, { targetCode, isReregistering } = {}) => {
+  if (pendingEdit.value || customSqlSaving.value) return
+  // SQL 解析后可改选新增或覆盖，按最终目标判断。
+  if (payload.id == null || isReregistering) return saveCustomSqlRegistration(payload)
+  pendingEdit.value = { code: targetCode || payload.sourceTableName, submit: () => saveCustomSqlRegistration(payload) }
+}
+const cancelEdit = async () => {
+  pendingEdit.value = null
+  await nextTick()
+  activeEditor.value?.focusSave()
+}
+const confirmEdit = () => {
+  const edit = pendingEdit.value
+  pendingEdit.value = null
+  return edit?.submit()
+}
+
 const saveCustomSqlRegistration = async payload => {
   if (customSqlSaving.value) return
   customSqlSaving.value = true

@@ -11,7 +11,11 @@
           <option value="">最新业务批次</option>
           <option v-for="batch in batches" :key="batch" :value="batch">{{ batch }}</option>
         </select>
-        <p id="database-report-scope" class="report-scope">导出所选批次的完整领域汇总，不受清单分页和筛选条件影响。同一领域内，同一来源表的不同下标只算一张表，同名字段只算一次，问题数按各下标累加。字段取本批次关联的登记历史版本，未关联版本的旧批次沿用当前登记。仅统计参与比对、本批有差异且当前缺陷修复日期为空的问题。未填问题类型计入未处理，问题总数等于未处理与各类问题数量之和。上一批遗留还要求同一问题在上一批也有差异。详细口径见 Excel。</p>
+        <div id="database-report-scope" class="report-scope">
+          <p>导出所选批次的完整领域汇总，不受分页和筛选影响。同一领域内，同一来源表的不同下标合并计表，同名字段只算一次。字段取批次绑定的登记版本，未绑定时取当前登记。</p>
+          <p>差异项须标为<strong>“无需处理”且审核通过</strong>，才能按一致处理。同一字段在各下标的差异都通过，才计入一致字段。所有下标的表级和字段级差异都通过，才计入一致表。</p>
+          <p>问题数按下标累加，只统计参与比对、本批有差异且当前缺陷修复日期为空的问题。未填类型计入未处理，问题总数等于未处理与各类问题数量之和。上一批遗留还要求同一问题在上一批也有差异。详见 Excel 的“统计口径”。</p>
+        </div>
         <p v-if="optionsLoading" role="status" data-testid="report-options-loading">正在读取可导出批次…</p>
         <div v-if="optionsError" class="report-error" role="alert" data-testid="report-options-error">
           <p>{{ optionsError }}</p><button type="button" data-testid="report-options-retry" @click="loadOptions">重试读取批次</button>
@@ -83,6 +87,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.report-scope p{margin:0}.report-scope p+p{margin-top:8px}
 .database-report-mask{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.42)}
 .database-report-dialog{width:min(500px,100%);max-height:calc(100vh - 40px);overflow:auto;box-sizing:border-box;padding:20px;border:1px solid var(--border,#dce4ec);border-radius:8px;background:var(--bg-card,#fff);color:var(--text-primary,#1f2937);box-shadow:0 18px 48px rgba(15,23,42,.18);font-size:13px;outline:none}
 header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}h3{margin:0;font-size:17px;font-weight:600}header p{margin:6px 0 0;color:var(--text-secondary,#64748b)}
